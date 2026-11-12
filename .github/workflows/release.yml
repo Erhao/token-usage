@@ -23,14 +23,7 @@ jobs:
       - run: npm test > /tmp/token-usage-tests.log 2>&1
       - name: Test report
         if: always()
-        run: |
-          if [ -f /tmp/token-usage-tests.log ]; then
-            cat /tmp/token-usage-tests.log
-            echo '### Unit tests' >> "$GITHUB_STEP_SUMMARY"
-            echo '```text' >> "$GITHUB_STEP_SUMMARY"
-            tail -100 /tmp/token-usage-tests.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: node scripts/report-tests.mjs
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - run: npm run package
