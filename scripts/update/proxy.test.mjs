@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createServer as tlsServer } from "node:https";
@@ -11,6 +11,11 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { chooseProxy, parseMacProxy, normalizeProxy, createNetworkFetch, parseArgs, update, validateExtension, main } from "./update-extension.mjs";
 import { createZip } from "../release/updater-package.mjs";
+
+// Progress messages are not test results; avoid the older runner's UTF-8
+// stdout framing bug without changing the updater's user-facing logging.
+mock.method(console, "log", () => {});
+mock.method(console, "error", () => {});
 
 async function listen(t, server) {
   const sockets = new Set();

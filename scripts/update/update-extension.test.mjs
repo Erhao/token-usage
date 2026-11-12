@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile, rm, rename } from "node:fs/promises";
@@ -7,6 +7,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createZip } from "../release/updater-package.mjs";
 import { activate, update, rollback, extractZip, validateExtension, parseArgs, main } from "./update-extension.mjs";
+
+// Keep CLI progress out of node:test's binary worker protocol. Older Node
+// runners can misparse non-ASCII stdout; assertions still report normally.
+mock.method(console, "log", () => {});
+mock.method(console, "error", () => {});
 
 test("an unpublished or private release feed gives a useful error without creating an install", async (t) => {
   const root = await fixture(t), target = join(root, "extension");
