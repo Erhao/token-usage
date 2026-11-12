@@ -75,6 +75,8 @@ updater 的在线下载依赖仓库已有公开 GitHub Release；仅配置 workf
 
 ## 开发与验证
 
+开发及 CI 使用 Node.js 24（standalone updater 仍只需 Node.js 20+）。Node 22 的测试运行器存在非 ASCII 日志解析问题，可能把中文 updater 日志误判为测试传输失败。
+
 ```sh
 npm ci --ignore-scripts
 npm run check
