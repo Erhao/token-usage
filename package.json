@@ -1,0 +1,19 @@
+{
+  "name": "token-usage",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs scripts/update/*.test.mjs",
+    "test:browser": "node test/browser.mjs",
+    "check": "node scripts/check.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@playwright/test": "1.58.2"
+  }
+}

@@ -1,0 +1,9 @@
+export const rawUsage = () => ({
+  plan_type: 'prolite', user_id: 'must-not-be-stored', email: 'private@example.test',
+  rate_limit: { allowed: true, limit_reached: false, primary_window: { used_percent: 10, limit_window_seconds: 604800, reset_at: Math.floor(Date.now() / 1000) + 518400 }, secondary_window: null },
+  credits: { balance: '0', unlimited: false }, additional_rate_limits: null,
+  rate_limit_reset_credits: { available_count: 2 },
+});
+export const session = (id = 'user-a') => ({ accessToken: 'private-test-token', user: { id, email: `${id}@example.test` } });
+export const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', ...headers } });
+export const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };

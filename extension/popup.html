@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Usage</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header class="header">
+      <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18V6h4v12m3 0V9h4v9m3 0V3h4v15"/></svg><span>Token Usage</span></div>
+      <button id="settings-button" class="quiet" aria-expanded="false" aria-controls="settings">设置</button>
+    </header>
+    <section id="overview" aria-labelledby="page-title">
+      <div class="title-row"><h1 id="page-title">套餐额度</h1><button id="refresh" class="secondary">刷新</button></div>
+      <p id="account" class="meta">ChatGPT · 当前浏览器账号</p>
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden>
+        <h2 id="notice-title"></h2><p id="notice-text"></p>
+        <div class="actions"><button id="notice-action" class="primary" hidden></button><button id="notice-secondary" class="secondary" hidden></button></div>
+      </div>
+      <div id="onboarding" hidden>
+        <h2>不用再翻找用量页面</h2>
+        <p>在工具栏查看剩余额度和重置时间。连接当前浏览器已登录的 ChatGPT 账号后，即可在后台定时更新。</p>
+        <button id="connect" class="primary wide">连接 ChatGPT 账号</button>
+        <p class="meta">仅连接 chatgpt.com；令牌不落盘，用量留在本机。无需 API Key。</p>
+      </div>
+      <div id="data" hidden>
+        <div id="windows"></div>
+        <div id="no-windows" class="empty" hidden><h2>暂未提供额度窗口</h2><p>这个账号的接口没有返回额度百分比，不代表剩余为零。请以官网显示为准。</p></div>
+        <dl class="facts"><div><dt>Credits 余额</dt><dd id="credits">—</dd></div><div><dt>可用额度重置</dt><dd id="resets">—</dd></div></dl>
+      </div>
+      <div class="freshness"><span id="freshness">尚未读取</span><span id="next-update"></span></div>
+      <p id="scope" class="scope">额度在 Codex、Work 等功能间共享，不等于普通聊天的 token 总量。</p>
+    </section>
+    <section id="settings" aria-labelledby="settings-title" hidden>
+      <div class="title-row"><h1 id="settings-title">设置</h1><button id="back" class="secondary">返回额度</button></div>
+      <form id="settings-form">
+        <label class="switch-row"><span>后台自动刷新</span><input type="checkbox" id="autoRefresh"></label>
+        <label class="field" for="interval">刷新频率<select id="interval"><option value="60">每 1 分钟</option><option value="120">每 2 分钟</option><option value="300">每 5 分钟</option><option value="600">每 10 分钟</option></select></label>
+        <p class="meta">浏览器关闭时停止；休眠期间的更新可能延后。暂停后仍可手动刷新。</p>
+        <label class="switch-row"><span>工具栏显示剩余百分比</span><input type="checkbox" id="showBadge"></label>
+        <p class="meta">有多个主额度窗口时，显示其中最低的剩余比例。过期或读取失败显示“!”。</p>
+        <label class="field" for="theme">外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+        <p id="save-status" class="meta" role="status" aria-live="polite">更改后自动保存</p>
+      </form>
+      <details><summary>登录、账号与隐私</summary><p>插件每次读取都会检查当前登录账号。检测到账号变更时清除旧额度，重新读取。支持标准浏览器窗口，不在无痕模式运行。</p><p>当前版本读取默认会话的套餐额度；团队工作区或多个账号的额度请在官网核对。退出 ChatGPT 后，下一次读取会清除缓存。</p><p>不收集浏览记录，不上传数据，不保存密码、Cookie 或访问令牌。缓存只包含额度、账号指纹及遮蔽后的邮箱。</p></details>
+      <details><summary>安装与自动更新</summary><p>使用配套 updater 自动下载 GitHub 最新版，校验文件并更新同一个安装目录。更新后在扩展管理页点击“重新加载”，原设置会保留。</p><p>在未通过商店安装时，浏览器不允许插件自行替换安装文件。请保留 updater 文件夹供以后使用。</p><a href="https://github.com/Erhao/token-usage/releases" target="_blank" rel="noreferrer">下载 updater / 查看发布记录 ↗</a></details>
+      <details><summary>故障排查</summary><p>登录后仍无法读取：先在官网完成安全验证，确认扩展的站点访问权限设为允许 chatgpt.com，再回来刷新。接口变化时请更新插件。</p><p>额度和官网短暂不一致可能来自缓存或统计延迟；重置时间已过但未读取成功时，不会自动假定额度恢复为 100%。</p></details>
+      <button id="disconnect" class="danger wide">断开连接并清除额度缓存</button>
+      <p class="meta">只清除插件中的用量，不会退出 ChatGPT 或修改你的套餐。</p>
+    </section>
+    <footer><button id="open-site" class="text-button">在官网查看 ↗</button><span id="version" class="meta"></span></footer>
+    <p id="feedback" class="feedback" role="alert" hidden></p>
+  </main>
+  <template id="window-template"><section class="quota"><div class="quota-head"><h2></h2><span class="percent"></span></div><div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div><div class="quota-foot"><span class="used"></span><time></time></div></section></template>
+  <script type="module" src="popup.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
+import { cp, mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:https';
+import { createZip } from '../scripts/release/updater-package.mjs';
+import { update, rollback } from '../scripts/update/update-extension.mjs';
+import { rawUsage, session } from './fixtures.mjs';
+
+const root = await mkdtemp(join(tmpdir(), 'tu-browser-'));
+const target = join(root, 'fixed-extension');
+await cp('extension', target, { recursive: true });
+await mkdir('test-results', { recursive: true });
+let context;
+const errors = [];
+let sessionCookieSeen = false, usageCookieSeen = false, bearerSeen = false;
+const authServer = createServer({
+  key: await readFile('scripts/update/fixtures/proxy-test-key.pem'),
+  cert: await readFile('scripts/update/fixtures/proxy-test-cert.pem'),
+}, (request, response) => {
+  const isSession = request.url === '/api/auth/session';
+  if (isSession) sessionCookieSeen = (request.headers.cookie ?? '').includes('synthetic-cookie');
+  else { usageCookieSeen = !!request.headers.cookie; bearerSeen = request.headers.authorization === 'Bearer private-test-token'; }
+  response.writeHead(200, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify(isSession ? session() : rawUsage()));
+});
+await new Promise(done => authServer.listen(0, '127.0.0.1', done));
+try {
+  context = await chromium.launchPersistentContext(join(root, 'profile'), {
+    headless: true, channel: 'chromium',
+    // TLS bypass applies ONLY to this isolated synthetic-cookie test profile.
+    ignoreHTTPSErrors: true,
+    ...(process.env.TU_CHROMIUM_EXECUTABLE ? { executablePath: process.env.TU_CHROMIUM_EXECUTABLE } : {}),
+    args: [`--disable-extensions-except=${target}`, `--load-extension=${target}`, '--no-proxy-server', '--ignore-certificate-errors', '--host-resolver-rules=MAP chatgpt.com 127.0.0.1'],
+    viewport: { width: 390, height: 850 },
+  });
+  const manager = await context.newPage();
+  await manager.goto('chrome://extensions');
+  const info = await manager.evaluate(() => new Promise(done => chrome.developerPrivate.getExtensionsInfo({}, done)));
+  const id = info.find(item => item.name === 'Token Usage')?.id;
+  assert.ok(id, 'extension is installed');
+  let page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(`chrome-extension://${id}/popup.html`);
+  let worker = context.serviceWorkers().find(w => w.url().startsWith(`chrome-extension://${id}/`)) || await context.waitForEvent('serviceworker');
+  await page.locator('#connect').waitFor({ state: 'visible' });
+  await page.screenshot({ path: 'test-results/onboarding.png', fullPage: true });
+  console.log('PASS: real Manifest V3 worker and onboarding load with minimum permissions');
+
+  async function scenario(mode = 'success', data = rawUsage()) {
+    await worker.evaluate(({ mode, data }) => {
+      globalThis.testMode = mode; globalThis.testData = data; globalThis.testRequests = [];
+      globalThis.fetch = async (url, options = {}) => {
+        globalThis.testRequests.push({ path: new URL(url).pathname, credentials: options.credentials });
+        if (globalThis.testMode === 'network') throw new TypeError('Failed to fetch');
+        if (globalThis.testMode === 'timeout') throw new DOMException('time', 'TimeoutError');
+        const session = String(url).endsWith('/session');
+        let body = session ? { accessToken: 'browser-test-secret', user: { id: 'browser-test-user', email: 'browser@example.test' } } : globalThis.testData;
+        let status = 200;
+        if (globalThis.testMode === 'auth') body = {};
+        if (!session && globalThis.testMode === 'forbidden') status = 403;
+        if (!session && globalThis.testMode === 'rate_limit') status = 429;
+        if (!session && globalThis.testMode === 'server') status = 503;
+        if (!session && globalThis.testMode === 'schema') body = { changed: true };
+        return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Retry-After': '600' } });
+      };
+    }, { mode, data });
+  }
+  async function reset() {
+    await page.evaluate(() => chrome.runtime.sendMessage({ type: 'disconnect' }));
+    await page.locator('#connect').waitFor({ state: 'visible' });
+  }
+  // Exercise the browser's actual cross-origin fetch/cookie rules first. These
+  // synthetic credentials never grant access to a real account.
+  await context.addCookies([{ name: '__Secure-next-auth.session-token', value: 'synthetic-cookie', domain: 'chatgpt.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }]);
+  await worker.evaluate(port => {
+    const realFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (url, options) => realFetch(String(url).replace('https://chatgpt.com', `https://chatgpt.com:${port}`), options);
+  }, authServer.address().port);
+  await page.locator('#connect').click();
+  await page.waitForFunction(() => document.querySelector('.percent')?.textContent.includes('90%'));
+  assert.equal(sessionCookieSeen, true, 'Chrome sends secure HttpOnly SameSite=Lax session cookies from the extension with host permission');
+  assert.equal(usageCookieSeen, false); assert.equal(bearerSeen, true);
+  await context.clearCookies();
+  console.log('PASS: actual extension cross-origin fetch sends a secure HttpOnly session cookie and omits cookies on the bearer request');
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '90%');
+  assert.equal((await context.pages()).filter(p => p.url().startsWith('https://chatgpt.com')).length, 0);
+  const stored = await worker.evaluate(() => chrome.storage.local.get(null));
+  assert.ok(!JSON.stringify(stored).includes('browser-test-secret'));
+  assert.ok(!JSON.stringify(stored).includes('browser@example.test'));
+  assert.ok(!JSON.stringify(stored).includes('must-not-be-stored'));
+  await page.screenshot({ path: 'test-results/usage-light.png', fullPage: true });
+  console.log('PASS: background-only requests without any ChatGPT tab, badge, masked account, zero credits, no stored token');
+
+  await page.locator('#settings-button').click();
+  await page.locator('#autoRefresh').uncheck();
+  await page.waitForFunction(() => document.querySelector('#save-status').textContent === '已保存');
+  await page.locator('#interval').isDisabled().then(value => assert.equal(value, true));
+  await page.locator('#theme').selectOption('dark');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await page.screenshot({ path: 'test-results/settings-dark.png', fullPage: true });
+  await page.locator('#back').click();
+  assert.match(await page.locator('#next-update').textContent(), /暂停/);
+  await page.screenshot({ path: 'test-results/usage-dark.png', fullPage: true });
+  console.log('PASS: autosaved pause and theme settings, readable dark mode');
+
+  await scenario('network');
+  await page.waitForTimeout(3100);
+  await page.locator('#refresh').click();
+  await page.waitForFunction(() => document.querySelector('#notice-title').textContent === '暂时连不上 ChatGPT');
+  assert.match(await page.locator('.percent').textContent(), /90%/);
+  assert.match(await page.locator('#freshness').textContent(), /上次成功/);
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '!');
+  await page.screenshot({ path: 'test-results/stale-offline.png', fullPage: true });
+  console.log('PASS: offline refresh keeps the last quota visibly stale and replaces the numeric badge');
+
+  for (const [mode, title] of [
+    ['auth', '请登录 ChatGPT'], ['forbidden', '需要在官网完成验证'],
+    ['rate_limit', '请求暂时受限'], ['network', '暂时连不上 ChatGPT'],
+    ['timeout', '这次请求超时了'], ['server', 'ChatGPT 服务暂时不可用'],
+    ['schema', '用量数据格式发生变化'],
+  ]) {
+    await reset(); await scenario(mode); await page.locator('#connect').click();
+    await page.waitForFunction(title => document.querySelector('#notice-title').textContent === title, title);
+    if (mode === 'rate_limit') {
+      assert.equal(await page.locator('#refresh').isDisabled(), true);
+      assert.equal(await page.locator('#notice-action').isHidden(), true);
+    }
+    if (mode === 'auth') assert.equal(await page.locator('#data').isHidden(), true);
+    await page.screenshot({ path: `test-results/error-${mode}.png`, fullPage: true });
+    console.log(`PASS: ${mode} state has explanation and recovery controls`);
+  }
+
+  await reset();
+  const multiple = rawUsage();
+  multiple.rate_limit.secondary_window = { used_percent: 97.5, limit_window_seconds: 18000, reset_at: Math.floor(Date.now()/1000) + 3600 };
+  await scenario('success', multiple); await page.locator('#connect').click();
+  await page.waitForFunction(() => document.querySelectorAll('.quota').length === 2);
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '2%');
+  assert.equal(await page.locator('.meter').nth(1).getAttribute('aria-valuenow'), '2.5');
+  await page.setViewportSize({ width: 320, height: 850 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.screenshot({ path: 'test-results/multiple-windows-320.png', fullPage: true });
+  console.log('PASS: limiting window, fractional percentage, 320px layout without horizontal overflow');
+
+  await reset(); await scenario('success', { rate_limit: null, plan_type: 'free' });
+  await page.locator('#connect').click(); await page.locator('#no-windows').waitFor({ state: 'visible' });
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '—');
+  console.log('PASS: unsupported / missing allowance is not shown as 0% or unlimited');
+
+  // A real on-disk updater roundtrip with actual Chromium extension reloads.
+  const preferencesBefore = await worker.evaluate(async () => (await chrome.storage.local.get('settings')).settings);
+  const entries = [];
+  async function walk(directory, prefix = '') {
+    for (const ent of await readdir(directory, { withFileTypes: true })) {
+      const name = prefix + ent.name;
+      if (ent.isDirectory()) await walk(join(directory, ent.name), name + '/');
+      else {
+        let data = await readFile(join(directory, ent.name));
+        if (name === 'manifest.json') data = Buffer.from(JSON.stringify({ ...JSON.parse(data), version: '0.2.0' }));
+        entries.push({ name, data });
+      }
+    }
+  }
+  await walk(target);
+  const archive = createZip(entries), name = 'token-usage-extension-0.2.0.zip';
+  const fetchImpl = async url => url.endsWith('/latest')
+    ? new Response(JSON.stringify({ tag_name: 'extension-v0.2.0', assets: [{ name }, { name: name + '.sha256' }] }))
+    : url.endsWith('.sha256') ? new Response(`${createHash('sha256').update(archive).digest('hex')}  ${name}\n`) : new Response(archive);
+  await manager.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }));
+  async function reload(expected) {
+    const result = await manager.evaluate(id => new Promise(done => chrome.developerPrivate.reload(id, { failQuietly: true }, () => done(chrome.runtime.lastError?.message ?? null))), id);
+    assert.equal(result, null);
+    page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`chrome-extension://${id}/popup.html`);
+    assert.equal(await page.evaluate(() => chrome.runtime.getManifest().version), expected);
+    assert.deepEqual(await page.evaluate(async () => (await chrome.storage.local.get('settings')).settings), preferencesBefore);
+    worker = context.serviceWorkers().find(w => w.url().startsWith(`chrome-extension://${id}/`)) || await context.waitForEvent('serviceworker');
+  }
+  await update(target, { fetchImpl }); await reload('0.2.0');
+  await rollback(target); await reload('0.1.0');
+  console.log('PASS: updater + browser reload + rollback preserve the real extension ID and saved settings');
+  assert.deepEqual(errors, []);
+  console.log('PASS: no popup JavaScript errors');
+} catch (error) {
+  const visible = context?.pages().find(p => p.url().endsWith('/popup.html'));
+  if (visible && !visible.isClosed()) console.error('Browser state at failure:', await visible.locator('body').innerText().catch(() => 'unavailable'));
+  throw error;
+} finally {
+  await context?.close();
+  await new Promise(done => authServer.close(done));
+  await rm(root, { recursive: true, force: true });
+}
