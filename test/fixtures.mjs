@@ -5,5 +5,9 @@ export const rawUsage = () => ({
   rate_limit_reset_credits: { available_count: 2 },
 });
 export const session = (id = 'user-a') => ({ accessToken: 'private-test-token', user: { id, email: `${id}@example.test` } });
+export const rawResetCards = () => ({ available_count: 2, credits: [
+  { id: 'fixture-card-a', title: 'Full reset', reset_type: 'codex_rate_limits', status: 'available', is_supported_by_plan: true, granted_at: new Date(Date.now() - 86400000).toISOString(), expires_at: new Date(Date.now() + 18000000).toISOString(), redeem_started_at: null, redeemed_at: null },
+  { id: 'fixture-card-b', title: 'Full reset', reset_type: 'codex_rate_limits', status: 'available', is_supported_by_plan: true, granted_at: new Date().toISOString(), expires_at: new Date(Date.now() + 604800000).toISOString(), redeem_started_at: null, redeemed_at: null },
+] });
 export const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', ...headers } });
 export const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readUsage, normalizeUsage, retryTime } from '../extension/api.mjs';
-import { rawUsage, session, json } from './fixtures.mjs';
+import { rawUsage, rawResetCards, session, json } from './fixtures.mjs';
 
 test('real response shape: weekly primary, zero credits and absent secondary are preserved', () => {
   const usage = normalizeUsage(rawUsage(), 1000);
@@ -49,13 +49,13 @@ test('read session with cookies then usage with bearer and no cookies; never ret
 test('401 renews session once and succeeds; persistent 401 stops after two usage requests', async () => {
   for (const persistent of [false, true]) {
     let sessions = 0, usages = 0;
-    const call = readUsage({ fetcher: async url => url.endsWith('/session') ? (++sessions, json(session())) : (++usages, json({}, usages === 1 || persistent ? 401 : 200)) });
+    const call = readUsage({ fetcher: async url => url.endsWith('/session') ? (++sessions, json(session())) : url.endsWith('/rate-limit-reset-credits') ? json(rawResetCards()) : (++usages, json({}, usages === 1 || persistent ? 401 : 200)) });
     // A successful retry must have a valid usage payload.
     await assert.rejects(call, { code: persistent ? 'auth' : 'schema' });
     assert.equal(sessions, 2); assert.equal(usages, 2);
   }
   let uses = 0;
-  const result = await readUsage({ fetcher: async url => url.endsWith('/session') ? json(session()) : (++uses === 1 ? json({}, 401) : json(rawUsage())) });
+  const result = await readUsage({ fetcher: async url => url.endsWith('/session') ? json(session()) : url.endsWith('/rate-limit-reset-credits') ? json(rawResetCards()) : (++uses === 1 ? json({}, 401) : json(rawUsage())) });
   assert.equal(result.windows[0].remainingPercent, 90);
 });
 for (const [status, code] of [[401, 'auth'], [403, 'forbidden'], [429, 'rate_limit'], [500, 'server'], [404, 'endpoint']]) {
@@ -75,4 +75,60 @@ test('Retry-After handles seconds, HTTP dates, invalid and past times', () => {
   assert.equal(retryTime('Thu, 12 Nov 2026 06:00:00 GMT', 1000), Date.parse('2026-11-12T06:00:00Z'));
   assert.equal(retryTime('garbage'), 0); assert.equal(retryTime('Wed, 01 Jan 2020 00:00:00 GMT'), 0);
   assert.equal(retryTime('999999999999999999', 1000), 0);
+});
+
+test('reset cards use a separate read-only authenticated endpoint and persist no opaque card ID', async () => {
+  const requests = [];
+  const result = await readUsage({ fetcher: async (url, options) => {
+    requests.push({ url, options });
+    return json(url.endsWith('/session') ? session() : url.endsWith('/rate-limit-reset-credits') ? rawResetCards() : rawUsage());
+  } });
+  assert.equal(result.resetCards.items.length, 2);
+  assert.equal(result.resetCards.items[0].title, '全量重置卡');
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2].url.endsWith('/backend-api/wham/rate-limit-reset-credits'));
+  assert.equal(requests[2].options.credentials, 'omit');
+  assert.equal(requests[2].options.headers.Authorization, 'Bearer private-test-token');
+  assert.ok(!JSON.stringify(result).includes('fixture-card-a'));
+});
+for (const [status, expected] of [[401, 'auth'], [403, 'forbidden'], [404, 'endpoint'], [500, 'server']]) {
+  test(`reset-card HTTP ${status} does not hide a successfully fetched quota`, async () => {
+    const result = await readUsage({ fetcher: async url => json(url.endsWith('/session') ? session() : url.endsWith('/rate-limit-reset-credits') ? {} : rawUsage(), url.endsWith('/rate-limit-reset-credits') ? status : 200) });
+    assert.equal(result.windows[0].remainingPercent, 90);
+    assert.equal(result.availableResetCount, 2);
+    assert.equal(result.resetCards.status, 'error');
+    assert.equal(result.resetCards.error, expected);
+  });
+}
+test('reset-card Retry-After is honored independently, even for manual quota refreshes', async () => {
+  let stamp = Date.now(), cardCalls = 0;
+  const fetcher = async url => {
+    if (url.endsWith('/session')) return json(session());
+    if (url.endsWith('/rate-limit-reset-credits')) return ++cardCalls === 1 ? json({}, 429, { 'Retry-After': '3600' }) : json(rawResetCards());
+    return json(rawUsage());
+  };
+  const first = await readUsage({ fetcher, now: () => stamp });
+  assert.equal(first.resetCards.retryAt, stamp + 3600000);
+  const second = await readUsage({ fetcher, previousUsage: first, manual: true, now: () => stamp });
+  assert.equal(cardCalls, 1); assert.equal(second.resetCards.error, 'rate_limit');
+  stamp += 3600001;
+  const third = await readUsage({ fetcher, previousUsage: second, now: () => stamp });
+  assert.equal(cardCalls, 2); assert.equal(third.resetCards.status, 'ready');
+});
+test('same-account details survive a transient error; an account switch cannot reuse them', async () => {
+  const first = await readUsage({ fetcher: async url => json(url.endsWith('/session') ? session('a') : url.endsWith('/rate-limit-reset-credits') ? rawResetCards() : rawUsage()) });
+  for (const id of ['a', 'b']) {
+    const result = await readUsage({ previousUsage: first, manual: true, fetcher: async url => json(url.endsWith('/session') ? session(id) : url.endsWith('/rate-limit-reset-credits') ? {} : rawUsage(), url.endsWith('/rate-limit-reset-credits') ? 503 : 200) });
+    assert.equal(result.resetCards.items.length, id === 'a' ? 2 : 0);
+    assert.equal(result.resetCards.fetchedAt, id === 'a' ? first.resetCards.fetchedAt : null);
+  }
+});
+test('inline reset-credit details need no additional request', async () => {
+  let count = 0;
+  const result = await readUsage({ fetcher: async url => { count++; return json(url.endsWith('/session') ? session() : { ...rawUsage(), rate_limit_reset_credits: rawResetCards() }); } });
+  assert.equal(count, 2); assert.equal(result.resetCards.items.length, 2);
+});
+test('incompatible reset detail schemas are isolated to the reset card section', async () => {
+  const result = await readUsage({ fetcher: async url => json(url.endsWith('/session') ? session() : rawUsage()) });
+  assert.equal(result.resetCards.error, 'schema'); assert.equal(result.windows[0].remainingPercent, 90);
 });

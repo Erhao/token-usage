@@ -30,4 +30,11 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "Token Usage ${GITHUB_REF_NAME#extension-v}"
+        run: |
+          tu_version="${GITHUB_REF_NAME#extension-v}"
+          tu_notes_file="docs/releases/${tu_version}.md"
+          if [ -f "$tu_notes_file" ]; then
+            gh release create "$GITHUB_REF_NAME" release/* --verify-tag --notes-file "$tu_notes_file" --title "Token Usage ${tu_version}"
+          else
+            gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "Token Usage ${tu_version}"
+          fi

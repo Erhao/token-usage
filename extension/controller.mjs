@@ -26,6 +26,14 @@ export function createController({ storage, fetchUsage, hasPermission, onChange 
         && Math.abs(w.usedPercent + w.remainingPercent - 100) < 0.000001 && w.windowSeconds > 0 && w.resetAt > 0 && w.resetAt <= 8640000000000000));
       if (!validUsage) state = { ...DEFAULT_STATE };
       else state = { ...DEFAULT_STATE, ...candidate };
+      if (state.usage?.resetCards) {
+        const info = state.usage.resetCards;
+        const validTime = t => t == null || Number.isFinite(t) && t >= 0 && t <= 8640000000000000;
+        if (!['ready', 'error'].includes(info.status) || !Array.isArray(info.items) || info.items.length > 200 || !validTime(info.fetchedAt) || !validTime(info.retryAt)
+          || info.items.some(card => !card || typeof card.title !== 'string' || typeof card.description !== 'string' || typeof card.status !== 'string' || !validTime(card.expiresAt) || !validTime(card.grantedAt) || !validTime(card.redeemStartedAt) || !validTime(card.redeemedAt))) {
+          state.usage = { ...state.usage, resetCards: null };
+        }
+      }
       if (state.status === 'loading') state.status = state.usage ? 'ready' : 'idle';
       if (state.lastAttempt > now() + 60000) state = { ...state, lastAttempt: 0, retryAt: 0, failures: 0 };
       if (!settings.connected) state = { ...DEFAULT_STATE };
@@ -50,7 +58,7 @@ export function createController({ storage, fetchUsage, hasPermission, onChange 
       if (!proceed) return snapshot();
       try {
         if (!await hasPermission()) throw new UsageError('permission');
-        const usage = await fetchUsage({ onIdentity: async account => serialize(async () => {
+        const usage = await fetchUsage({ previousUsage: state.usage, manual, onIdentity: async account => serialize(async () => {
           if (ticket !== generation) return;
           if (state.usage && state.usage.identity !== account.identity) {
             state = { ...state, usage: null };

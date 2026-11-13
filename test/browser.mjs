@@ -7,11 +7,14 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:https';
 import { createZip } from '../scripts/release/updater-package.mjs';
 import { update, rollback } from '../scripts/update/update-extension.mjs';
-import { rawUsage, session } from './fixtures.mjs';
+import { rawUsage, rawResetCards, session } from './fixtures.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'tu-browser-'));
 const target = join(root, 'fixed-extension');
 await cp('extension', target, { recursive: true });
+const originalVersion = JSON.parse(await readFile(join(target, 'manifest.json'))).version;
+const [major, minor] = originalVersion.split('.').map(Number);
+const testVersion = `${major}.${minor + 1}.0`;
 await mkdir('test-results', { recursive: true });
 let context;
 const errors = [];
@@ -24,7 +27,7 @@ const authServer = createServer({
   if (isSession) sessionCookieSeen = (request.headers.cookie ?? '').includes('synthetic-cookie');
   else { usageCookieSeen = !!request.headers.cookie; bearerSeen = request.headers.authorization === 'Bearer private-test-token'; }
   response.writeHead(200, { 'Content-Type': 'application/json' });
-  response.end(JSON.stringify(isSession ? session() : rawUsage()));
+  response.end(JSON.stringify(isSession ? session() : request.url === '/backend-api/wham/rate-limit-reset-credits' ? rawResetCards() : rawUsage()));
 });
 await new Promise(done => authServer.listen(0, '127.0.0.1', done));
 try {
@@ -49,24 +52,28 @@ try {
   await page.screenshot({ path: 'test-results/onboarding.png', fullPage: true });
   console.log('PASS: real Manifest V3 worker and onboarding load with minimum permissions');
 
-  async function scenario(mode = 'success', data = rawUsage()) {
-    await worker.evaluate(({ mode, data }) => {
-      globalThis.testMode = mode; globalThis.testData = data; globalThis.testRequests = [];
+  async function scenario(mode = 'success', data = rawUsage(), cards = rawResetCards()) {
+    await worker.evaluate(({ mode, data, cards }) => {
+      globalThis.testMode = mode; globalThis.testData = data; globalThis.testCards = cards; globalThis.testRequests = [];
       globalThis.fetch = async (url, options = {}) => {
         globalThis.testRequests.push({ path: new URL(url).pathname, credentials: options.credentials });
         if (globalThis.testMode === 'network') throw new TypeError('Failed to fetch');
         if (globalThis.testMode === 'timeout') throw new DOMException('time', 'TimeoutError');
         const session = String(url).endsWith('/session');
-        let body = session ? { accessToken: 'browser-test-secret', user: { id: 'browser-test-user', email: 'browser@example.test' } } : globalThis.testData;
+        const resets = String(url).endsWith('/rate-limit-reset-credits');
+        let body = session ? { accessToken: 'browser-test-secret', user: { id: 'browser-test-user', email: 'browser@example.test' } } : resets ? globalThis.testCards : globalThis.testData;
         let status = 200;
         if (globalThis.testMode === 'auth') body = {};
         if (!session && globalThis.testMode === 'forbidden') status = 403;
         if (!session && globalThis.testMode === 'rate_limit') status = 429;
         if (!session && globalThis.testMode === 'server') status = 503;
         if (!session && globalThis.testMode === 'schema') body = { changed: true };
+        if (resets && globalThis.testMode === 'reset_server') status = 503;
+        if (resets && globalThis.testMode === 'reset_rate_limit') status = 429;
+        if (resets && globalThis.testMode === 'reset_schema') body = { changed: true };
         return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Retry-After': '600' } });
       };
-    }, { mode, data });
+    }, { mode, data, cards });
   }
   async function reset() {
     await page.evaluate(() => chrome.runtime.sendMessage({ type: 'disconnect' }));
@@ -86,11 +93,17 @@ try {
   await context.clearCookies();
   console.log('PASS: actual extension cross-origin fetch sends a secure HttpOnly session cookie and omits cookies on the bearer request');
   assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '90%');
+  assert.equal(await page.locator('.reset-card').count(), 2);
+  assert.match(await page.locator('#resets').textContent(), /2 张可用/);
+  assert.match(await page.locator('.reset-card').first().textContent(), /全量重置卡.*可用/);
+  assert.equal(await page.locator('.reset-card.urgent').count(), 1);
   assert.equal((await context.pages()).filter(p => p.url().startsWith('https://chatgpt.com')).length, 0);
   const stored = await worker.evaluate(() => chrome.storage.local.get(null));
   assert.ok(!JSON.stringify(stored).includes('browser-test-secret'));
   assert.ok(!JSON.stringify(stored).includes('browser@example.test'));
   assert.ok(!JSON.stringify(stored).includes('must-not-be-stored'));
+  assert.ok(!JSON.stringify(stored).includes('private-test-token'));
+  assert.ok(!JSON.stringify(stored).includes('fixture-card-a'));
   await page.screenshot({ path: 'test-results/usage-light.png', fullPage: true });
   console.log('PASS: background-only requests without any ChatGPT tab, badge, masked account, zero credits, no stored token');
 
@@ -150,6 +163,29 @@ try {
   assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '—');
   console.log('PASS: unsupported / missing allowance is not shown as 0% or unlimited');
 
+  for (const mode of ['reset_server', 'reset_rate_limit', 'reset_schema']) {
+    await reset(); await scenario(mode); await page.locator('#connect').click();
+    await page.waitForFunction(() => document.querySelector('#reset-cards-message').textContent.includes('重置卡'));
+    assert.match(await page.locator('.percent').textContent(), /90%/);
+    assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '90%');
+    assert.equal(await page.locator('#notice').isHidden(), true);
+  }
+  await reset(); await scenario('success', { ...rawUsage(), rate_limit_reset_credits: { available_count: 0 } }, { available_count: 0, credits: [] });
+  await page.locator('#connect').click();
+  await page.waitForFunction(() => document.querySelector('#reset-cards-message').textContent === '暂无可用重置卡。');
+  assert.match(await page.locator('#resets').textContent(), /0 张可用/);
+  const many = rawResetCards(); many.credits.push({ ...many.credits[0], id: 'c', expires_at: null }, { id: 'd', title: '<img src=x onerror=alert(1)>', status: 'consumed', expires_at: null });
+  many.available_count = 3;
+  await reset(); await scenario('success', { ...rawUsage(), rate_limit_reset_credits: { available_count: 3 } }, many); await page.locator('#connect').click();
+  await page.waitForFunction(() => document.querySelectorAll('.reset-card').length === 4);
+  assert.equal(await page.locator('#reset-card-list .reset-card').count(), 3);
+  await page.locator('#more-reset-cards summary').click();
+  assert.match(await page.locator('#more-reset-card-list').textContent(), /已使用/);
+  assert.equal(await page.locator('#reset-cards img').count(), 0);
+  assert.match(await page.locator('#reset-cards').textContent(), /未注明到期时间/);
+  await page.screenshot({ path: 'test-results/reset-cards-expanded.png', fullPage: true });
+  console.log('PASS: reset-card deadlines, independent failures, zero cards, overflow disclosure and untrusted titles');
+
   // A real on-disk updater roundtrip with actual Chromium extension reloads.
   const preferencesBefore = await worker.evaluate(async () => (await chrome.storage.local.get('settings')).settings);
   const entries = [];
@@ -159,15 +195,15 @@ try {
       if (ent.isDirectory()) await walk(join(directory, ent.name), name + '/');
       else {
         let data = await readFile(join(directory, ent.name));
-        if (name === 'manifest.json') data = Buffer.from(JSON.stringify({ ...JSON.parse(data), version: '0.2.0' }));
+        if (name === 'manifest.json') data = Buffer.from(JSON.stringify({ ...JSON.parse(data), version: testVersion }));
         entries.push({ name, data });
       }
     }
   }
   await walk(target);
-  const archive = createZip(entries), name = 'token-usage-extension-0.2.0.zip';
+  const archive = createZip(entries), name = `token-usage-extension-${testVersion}.zip`;
   const fetchImpl = async url => url.endsWith('/latest')
-    ? new Response(JSON.stringify({ tag_name: 'extension-v0.2.0', assets: [{ name }, { name: name + '.sha256' }] }))
+    ? new Response(JSON.stringify({ tag_name: `extension-v${testVersion}`, assets: [{ name }, { name: name + '.sha256' }] }))
     : url.endsWith('.sha256') ? new Response(`${createHash('sha256').update(archive).digest('hex')}  ${name}\n`) : new Response(archive);
   await manager.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }));
   async function reload(expected) {
@@ -180,8 +216,8 @@ try {
     assert.deepEqual(await page.evaluate(async () => (await chrome.storage.local.get('settings')).settings), preferencesBefore);
     worker = context.serviceWorkers().find(w => w.url().startsWith(`chrome-extension://${id}/`)) || await context.waitForEvent('serviceworker');
   }
-  await update(target, { fetchImpl }); await reload('0.2.0');
-  await rollback(target); await reload('0.1.0');
+  await update(target, { fetchImpl }); await reload(testVersion);
+  await rollback(target); await reload(originalVersion);
   console.log('PASS: updater + browser reload + rollback preserve the real extension ID and saved settings');
   assert.deepEqual(errors, []);
   console.log('PASS: no popup JavaScript errors');

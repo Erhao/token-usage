@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Token Usage",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",
   "description": "随时查看 ChatGPT 套餐剩余额度、重置时间与更新状态。数据仅保存在本机。",

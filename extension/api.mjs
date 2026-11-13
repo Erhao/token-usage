@@ -1,3 +1,5 @@
+import { normalizeResetCards } from './reset-cards.mjs';
+
 export class UsageError extends Error {
   constructor(code, retryAt = 0) { super(code); this.code = code; this.retryAt = retryAt; }
 }
@@ -43,7 +45,7 @@ export function normalizeUsage(data, now = Date.now()) {
 }
 
 // No token leaves this function or enters extension storage / logs.
-export async function readUsage({ fetcher = globalThis.fetch.bind(globalThis), onIdentity = async () => {}, now = Date.now } = {}) {
+export async function readUsage({ fetcher = globalThis.fetch.bind(globalThis), onIdentity = async () => {}, now = Date.now, previousUsage = null, manual = false } = {}) {
   async function get(path, options) {
     let response;
     try {
@@ -76,7 +78,25 @@ export async function readUsage({ fetcher = globalThis.fetch.bind(globalThis), o
     await onIdentity({ identity, label });
     try {
       const data = await get('/backend-api/wham/usage', { credentials: 'omit', headers: { Authorization: `Bearer ${token}` } });
-      return { ...normalizeUsage(data, now()), identity, label };
+      const usage = { ...normalizeUsage(data, now()), identity, label };
+      const previous = previousUsage?.identity === identity ? previousUsage.resetCards : null;
+      // Reset-card errors have their own cooldown. They never turn a successful
+      // quota read into a failure, and their Retry-After cannot be bypassed.
+      if (previous?.retryAt > now() && (!manual || previous.error === 'rate_limit')) usage.resetCards = { ...previous };
+      else {
+        try {
+          const details = Array.isArray(data.rate_limit_reset_credits?.credits) ? data.rate_limit_reset_credits
+            : await get('/backend-api/wham/rate-limit-reset-credits', { credentials: 'omit', headers: { Authorization: `Bearer ${token}` } });
+          usage.resetCards = normalizeResetCards(details, now());
+          usage.availableResetCount ??= usage.resetCards.availableCount;
+        } catch (error) {
+          const code = typeof error?.code === 'string' ? error.code : 'schema';
+          const failures = Math.min((previous?.failures ?? 0) + 1, 10);
+          const delay = ['auth', 'forbidden', 'challenge', 'endpoint', 'schema'].includes(code) ? 900000 : Math.min(3600000, 60000 * 2 ** (failures - 1));
+          usage.resetCards = { status: 'error', error: code, items: previous?.items ?? [], fetchedAt: previous?.fetchedAt ?? null, failures, retryAt: Math.max(now() + delay, error?.retryAt ?? 0) };
+        }
+      }
+      return usage;
     } catch (error) {
       if (error.code !== 'auth' || attempt === 1) throw error;
     }

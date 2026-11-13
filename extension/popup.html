@@ -28,7 +28,15 @@
       <div id="data" hidden>
         <div id="windows"></div>
         <div id="no-windows" class="empty" hidden><h2>暂未提供额度窗口</h2><p>这个账号的接口没有返回额度百分比，不代表剩余为零。请以官网显示为准。</p></div>
-        <dl class="facts"><div><dt>Credits 余额</dt><dd id="credits">—</dd></div><div><dt>可用额度重置</dt><dd id="resets">—</dd></div></dl>
+        <dl class="facts"><div><dt>Credits 余额</dt><dd id="credits">—</dd></div></dl>
+        <section id="reset-cards" class="reset-cards" aria-labelledby="reset-cards-title">
+          <div class="quota-head"><h2 id="reset-cards-title">重置卡</h2><span id="resets" class="reset-count">—</span></div>
+          <p id="reset-cards-message" class="meta" role="status"></p>
+          <ul id="reset-card-list" class="reset-card-list"></ul>
+          <details id="more-reset-cards" hidden><summary id="more-reset-cards-label"></summary><ul id="more-reset-card-list" class="reset-card-list"></ul></details>
+          <p id="reset-cards-freshness" class="meta" hidden></p>
+          <button id="open-reset-site" class="text-button">在官网查看 / 使用 ↗</button>
+        </section>
       </div>
       <div class="freshness"><span id="freshness">尚未读取</span><span id="next-update"></span></div>
       <p id="scope" class="scope">额度在 Codex、Work 等功能间共享，不等于普通聊天的 token 总量。</p>
