@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { cp, mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:https';
 import { createZip } from '../scripts/release/updater-package.mjs';
 import { update, rollback } from '../scripts/update/update-extension.mjs';
-import { rawUsage, rawResetCards, session } from './fixtures.mjs';
+import { rawUsage, rawResetCards, rawGeminiUsage, session } from './fixtures.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'tu-browser-'));
 const target = join(root, 'fixed-extension');
@@ -52,35 +52,55 @@ try {
   await page.screenshot({ path: 'test-results/onboarding.png', fullPage: true });
   console.log('PASS: real Manifest V3 worker and onboarding load with minimum permissions');
 
-  async function scenario(mode = 'success', data = rawUsage(), cards = rawResetCards()) {
-    await worker.evaluate(({ mode, data, cards }) => {
-      globalThis.testMode = mode; globalThis.testData = data; globalThis.testCards = cards; globalThis.testRequests = [];
+  async function scenario(mode = 'success', data = rawUsage(), cards = rawResetCards(), geminiData = rawGeminiUsage()) {
+    await worker.evaluate(({ mode, data, cards, geminiData }) => {
+      globalThis.testMode = mode;
+      globalThis.testData = data;
+      globalThis.testCards = cards;
+      globalThis.testGeminiData = geminiData;
+      globalThis.testRequests = [];
       globalThis.fetch = async (url, options = {}) => {
-        globalThis.testRequests.push({ path: new URL(url).pathname, credentials: options.credentials });
+        const parsed = new URL(url);
+        globalThis.testRequests.push({ host: parsed.host, path: parsed.pathname, credentials: options.credentials });
         if (globalThis.testMode === 'network') throw new TypeError('Failed to fetch');
         if (globalThis.testMode === 'timeout') throw new DOMException('time', 'TimeoutError');
-        const session = String(url).endsWith('/session');
+
+        if (parsed.host === 'gemini.google.com') {
+          if (parsed.pathname === '/usage') {
+            return new Response('<html>{"oPEP7c":"gemini-user@gmail.com"}</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+          }
+          if (globalThis.testMode === 'gemini_auth') {
+            return new Response(JSON.stringify([{
+              data: { viewer: { rpcs: { getUsageInfo: null } } },
+              errors: [{ path: ['viewer', 'rpcs', 'getUsageInfo'], extensions: { status: { code: 7 } } }],
+            }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          return new Response(JSON.stringify(globalThis.testGeminiData), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+
+        const isSession = String(url).endsWith('/session');
         const resets = String(url).endsWith('/rate-limit-reset-credits');
-        let body = session ? { accessToken: 'browser-test-secret', user: { id: 'browser-test-user', email: 'browser@example.test' } } : resets ? globalThis.testCards : globalThis.testData;
+        let body = isSession ? { accessToken: 'browser-test-secret', user: { id: 'browser-test-user', email: 'browser@example.test' } } : resets ? globalThis.testCards : globalThis.testData;
         let status = 200;
         if (globalThis.testMode === 'auth') body = {};
-        if (!session && globalThis.testMode === 'forbidden') status = 403;
-        if (!session && globalThis.testMode === 'rate_limit') status = 429;
-        if (!session && globalThis.testMode === 'server') status = 503;
-        if (!session && globalThis.testMode === 'schema') body = { changed: true };
+        if (!isSession && globalThis.testMode === 'forbidden') status = 403;
+        if (!isSession && globalThis.testMode === 'rate_limit') status = 429;
+        if (!isSession && globalThis.testMode === 'server') status = 503;
+        if (!isSession && globalThis.testMode === 'schema') body = { changed: true };
         if (resets && globalThis.testMode === 'reset_server') status = 503;
         if (resets && globalThis.testMode === 'reset_rate_limit') status = 429;
         if (resets && globalThis.testMode === 'reset_schema') body = { changed: true };
         return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Retry-After': '600' } });
       };
-    }, { mode, data, cards });
+    }, { mode, data, cards, geminiData });
   }
-  async function reset() {
-    await page.evaluate(() => chrome.runtime.sendMessage({ type: 'disconnect' }));
+  async function reset(provider = 'chatgpt') {
+    await page.evaluate(p => chrome.runtime.sendMessage({ type: 'disconnect', provider: p }), provider);
+    await page.locator(`#tab-${provider}`).click();
     await page.locator('#connect').waitFor({ state: 'visible' });
   }
-  // Exercise the browser's actual cross-origin fetch/cookie rules first. These
-  // synthetic credentials never grant access to a real account.
+
+  // Exercise the browser's actual cross-origin fetch/cookie rules first.
   await context.addCookies([{ name: '__Secure-next-auth.session-token', value: 'synthetic-cookie', domain: 'chatgpt.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }]);
   await worker.evaluate(port => {
     const realFetch = globalThis.fetch.bind(globalThis);
@@ -98,14 +118,59 @@ try {
   assert.match(await page.locator('.reset-card').first().textContent(), /全量重置卡.*可用/);
   assert.equal(await page.locator('.reset-card.urgent').count(), 1);
   assert.equal((await context.pages()).filter(p => p.url().startsWith('https://chatgpt.com')).length, 0);
+
+  // Now connect Gemini alongside ChatGPT and verify dual-provider toolbar badge & UI!
+  await scenario('success', rawUsage(), rawResetCards(), rawGeminiUsage({ fiveHourUsed: 0.36, weeklyUsed: 0.12 }));
+  await page.locator('#tab-gemini').click();
+  await page.locator('#connect').click();
+  await page.waitForFunction(() => document.querySelector('.percent')?.textContent.includes('64%'));
+  assert.match(await page.locator('#account').textContent(), /Gemini Pro · ge•••@gmail\.com/);
+  assert.equal(await page.locator('#extra-usage').textContent(), '已关闭');
+  assert.equal(await page.locator('#reset-cards').isHidden(), true);
+  assert.equal(await page.locator('#tab-chatgpt-stat').textContent(), '90%');
+  assert.equal(await page.locator('#tab-gemini-stat').textContent(), '64%');
+  // Lowest across ChatGPT (90%) and Gemini (64%) is 64%
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '64%');
+  await page.screenshot({ path: 'test-results/gemini-light.png', fullPage: true });
+  console.log('PASS: dual-provider ChatGPT + Gemini connected, lowest badge 64%, masked Google email');
+
+  // Verify badgeSource setting + hiding badge (Option B vertical bars)
+  await page.locator('#settings-button').click();
+  await page.locator('#badgeSource').selectOption('chatgpt');
+  await page.waitForFunction(() => document.querySelector('#save-status').textContent === '已保存');
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '90%');
+  await page.locator('#showBadge').uncheck();
+  await page.waitForFunction(() => document.querySelector('#save-status').textContent === '已保存');
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '');
+  assert.equal(await page.locator('#badgeSource').isDisabled(), true);
+  await page.locator('#showBadge').check();
+  await page.locator('#badgeSource').selectOption('lowest');
+  await page.waitForFunction(() => document.querySelector('#save-status').textContent === '已保存');
+  await page.locator('#back').click();
+  console.log('PASS: badgeSource override and showBadge toggle (Option A <-> Option B)');
+
+  // Verify single-side Gemini auth error preserves ChatGPT data
+  await scenario('gemini_auth');
+  await page.waitForTimeout(3100);
+  await page.locator('#refresh').click();
+  await page.waitForFunction(() => document.querySelector('#notice-title').textContent === '请登录 Gemini');
+  assert.equal(await page.locator('#tab-chatgpt-stat').textContent(), '90%');
+  assert.equal(await page.locator('#tab-gemini-stat').textContent(), '!');
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '!');
+  await reset('gemini');
+  await page.locator('#tab-chatgpt').click();
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '90%');
+  console.log('PASS: single-side Gemini auth failure isolates error without clearing ChatGPT');
+
   const stored = await worker.evaluate(() => chrome.storage.local.get(null));
   assert.ok(!JSON.stringify(stored).includes('browser-test-secret'));
   assert.ok(!JSON.stringify(stored).includes('browser@example.test'));
+  assert.ok(!JSON.stringify(stored).includes('gemini-user@gmail.com'));
   assert.ok(!JSON.stringify(stored).includes('must-not-be-stored'));
   assert.ok(!JSON.stringify(stored).includes('private-test-token'));
   assert.ok(!JSON.stringify(stored).includes('fixture-card-a'));
   await page.screenshot({ path: 'test-results/usage-light.png', fullPage: true });
-  console.log('PASS: background-only requests without any ChatGPT tab, badge, masked account, zero credits, no stored token');
+  console.log('PASS: background-only requests without any provider tab, no stored tokens or raw emails');
 
   await page.locator('#settings-button').click();
   await page.locator('#autoRefresh').uncheck();
@@ -135,7 +200,7 @@ try {
     ['timeout', '这次请求超时了'], ['server', 'ChatGPT 服务暂时不可用'],
     ['schema', '用量数据格式发生变化'],
   ]) {
-    await reset(); await scenario(mode); await page.locator('#connect').click();
+    await reset('chatgpt'); await scenario(mode); await page.locator('#connect').click();
     await page.waitForFunction(title => document.querySelector('#notice-title').textContent === title, title);
     if (mode === 'rate_limit') {
       assert.equal(await page.locator('#refresh').isDisabled(), true);
@@ -146,9 +211,9 @@ try {
     console.log(`PASS: ${mode} state has explanation and recovery controls`);
   }
 
-  await reset();
+  await reset('chatgpt');
   const multiple = rawUsage();
-  multiple.rate_limit.secondary_window = { used_percent: 97.5, limit_window_seconds: 18000, reset_at: Math.floor(Date.now()/1000) + 3600 };
+  multiple.rate_limit.secondary_window = { used_percent: 97.5, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600 };
   await scenario('success', multiple); await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelectorAll('.quota').length === 2);
   assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '2%');
@@ -158,25 +223,25 @@ try {
   await page.screenshot({ path: 'test-results/multiple-windows-320.png', fullPage: true });
   console.log('PASS: limiting window, fractional percentage, 320px layout without horizontal overflow');
 
-  await reset(); await scenario('success', { rate_limit: null, plan_type: 'free' });
+  await reset('chatgpt'); await scenario('success', { rate_limit: null, plan_type: 'free' });
   await page.locator('#connect').click(); await page.locator('#no-windows').waitFor({ state: 'visible' });
   assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '—');
   console.log('PASS: unsupported / missing allowance is not shown as 0% or unlimited');
 
   for (const mode of ['reset_server', 'reset_rate_limit', 'reset_schema']) {
-    await reset(); await scenario(mode); await page.locator('#connect').click();
+    await reset('chatgpt'); await scenario(mode); await page.locator('#connect').click();
     await page.waitForFunction(() => document.querySelector('#reset-cards-message').textContent.includes('重置卡'));
     assert.match(await page.locator('.percent').textContent(), /90%/);
     assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '90%');
     assert.equal(await page.locator('#notice').isHidden(), true);
   }
-  await reset(); await scenario('success', { ...rawUsage(), rate_limit_reset_credits: { available_count: 0 } }, { available_count: 0, credits: [] });
+  await reset('chatgpt'); await scenario('success', { ...rawUsage(), rate_limit_reset_credits: { available_count: 0 } }, { available_count: 0, credits: [] });
   await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelector('#reset-cards-message').textContent === '暂无可用重置卡。');
   assert.match(await page.locator('#resets').textContent(), /0 张可用/);
   const many = rawResetCards(); many.credits.push({ ...many.credits[0], id: 'c', expires_at: null }, { id: 'd', title: '<img src=x onerror=alert(1)>', status: 'consumed', expires_at: null });
   many.available_count = 3;
-  await reset(); await scenario('success', { ...rawUsage(), rate_limit_reset_credits: { available_count: 3 } }, many); await page.locator('#connect').click();
+  await reset('chatgpt'); await scenario('success', { ...rawUsage(), rate_limit_reset_credits: { available_count: 3 } }, many); await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelectorAll('.reset-card').length === 4);
   assert.equal(await page.locator('#reset-card-list .reset-card').count(), 3);
   await page.locator('#more-reset-cards summary').click();
