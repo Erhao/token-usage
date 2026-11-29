@@ -1,3 +1,4 @@
+import { readDesktopQuota } from './desktop.mjs';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -7,6 +8,7 @@ import { normalizeAntigravityUsage } from '../../extension/antigravity-api.mjs';
 
 // No browser-provided paths, commands, URLs or credentials are accepted.
 export async function readQuota(config, request = curlRequest) {
+  if (config.source === 'desktop') return readDesktopQuota();
   let credential;
   try { credential = JSON.parse(await readFile(config.tokenFile, 'utf8')); } catch { return { error: 'auth' }; }
   const token = credential.token?.access_token;

@@ -33,7 +33,7 @@ export async function readAntigravityUsage({ onIdentity = async () => {},
   try { result = await send({ type: 'usage', version: 1 }); }
   catch { throw new UsageError('native'); }
   if (result?.error) {
-    const code = ['auth', 'network', 'timeout', 'rate_limit', 'server', 'schema', 'native'].includes(result.error) ? result.error : 'native';
+    const code = ['desktop', 'desktop_multiple', 'desktop_endpoint', 'auth', 'network', 'timeout', 'rate_limit', 'server', 'schema', 'native'].includes(result.error) ? result.error : 'native';
     throw new UsageError(code, Number.isFinite(result.retryAt) ? result.retryAt : 0);
   }
   if (!/^[a-f0-9]{64}$/.test(result?.identity ?? '') || typeof result?.label !== 'string' || result.label.length > 100) throw new UsageError('schema');

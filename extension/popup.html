@@ -38,7 +38,7 @@
         <button id="connect" class="primary wide">连接 ChatGPT 账号</button>
         <p id="onboarding-meta" class="meta">仅连接 chatgpt.com；令牌不落盘，用量留在本机。无需 API Key。</p>
       </div>
-      <details id="native-setup" hidden><summary>安装 Antigravity 本地连接器</summary><p>先下载并解压连接器，用 Node.js 20+ 运行下面的命令。需本机已登录 Antigravity / T3 Code，且安装 curl。浏览器账号与本机账号可能不同。</p><code id="native-install-command"></code><p>只读取现有文件登录凭据，不复制令牌。登录过期时请在原客户端重新认证。暂不支持仅存储于系统钥匙串的登录。</p><a href="https://github.com/Erhao/token-usage/releases/latest" target="_blank" rel="noreferrer">下载 token-usage-antigravity-connector.zip ↗</a></details>
+      <details id="native-setup" hidden><summary>安装 Antigravity 本地连接器</summary><p>先下载并解压连接器，用 Node.js 20+ 运行下面的命令。macOS 默认连接已打开的 Antigravity 桌面应用；文件模式需 curl 和已登录的 CLI / T3 Code。浏览器账号与本机账号可能不同。</p><code id="native-install-command"></code><p>macOS 桌面模式无需登录文件或导出钥匙串，请保持应用打开。文件模式可用 --source file 选择，登录过期时请在原客户端重新认证。</p><a href="https://github.com/Erhao/token-usage/releases/latest" target="_blank" rel="noreferrer">下载 token-usage-antigravity-connector.zip ↗</a></details>
       <div id="data" hidden>
         <div id="windows"></div>
         <div id="no-windows" class="empty" hidden><h2>暂未提供额度窗口</h2><p>这个账号的接口没有返回额度百分比，不代表剩余为零。请以官网显示为准。</p></div>

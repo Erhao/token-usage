@@ -4,11 +4,11 @@ Chrome / Edge 浏览器插件：在工具栏查看 ChatGPT、Gemini 网页和 An
 
 这是独立工具，使用 ChatGPT 网页的内部只读接口，与 OpenAI 无隶属关系。它显示套餐限额，**不是普通聊天的 token 总量**，也不是 API Platform 的账单。
 
-## Antigravity 独立额度（0.4.0）
+## Antigravity 独立额度（0.4.1）
 
 Gemini 官方网页的 0% 不代表 Antigravity 仍有额度。新增 Antigravity 标签通过本地连接器读取真实模型组额度，包括 5 小时、每周剩余与恢复时间。
 
-**需额外安装连接器**：下载发行附件 `token-usage-antigravity-connector.zip`，按插件标签内的命令安装。只支持已保存为文件的 Antigravity 登录，包含 T3 Code 管理的登录；暂不支持仅存于系统钥匙串的登录。原客户端需维持凭据有效；过期后显示登录失效，不自动打开登录或续期。[安装步骤与限制](docs/antigravity-connector.md)
+**需额外安装连接器**：下载发行附件 `token-usage-antigravity-connector.zip`，按插件标签内的命令安装。macOS 默认连接正在运行的 Antigravity 桌面应用，无需 token 文件或钥匙串导出；也可用 `--source file` 选择 CLI/T3 Code 文件登录。桌面 2.36.0 适配路径已通过模拟协议测试，尚待用户 Mac 真机验证。[安装步骤与限制](docs/antigravity-connector.md)
 
 ## 安装
 

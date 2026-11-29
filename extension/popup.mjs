@@ -119,7 +119,7 @@ function render() {
   if (activeProvider === 'antigravity') {
     safeText('onboarding-text', '连接本机 Antigravity 登录，查看各模型组的 5 小时和每周剩余额度。首次使用需安装下方连接器。');
     safeText('connect', '连接本机账号');
-    safeText('onboarding-meta', '凭据留在原客户端；插件只接收额度和遮蔽后的账号信息。');
+    safeText('onboarding-meta', '桌面模式需保持应用打开；插件只接收额度和遮蔽后的账号信息。');
     if (!usage) safeText('account', 'Antigravity · 本机客户端账号');
   }
   safeText('open-site', activeProvider === 'antigravity' ? '官方额度查看说明 ↗' : `在 ${meta.name} 官网查看 ↗`);
