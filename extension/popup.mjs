@@ -114,7 +114,15 @@ function render() {
   safeText('onboarding-meta', `仅连接 ${meta.host}；令牌不落盘，用量留在本机。无需 API Key。`);
   safeText('account', usage ? `${planLabel(activeProvider, usage.planType)} · ${usage.label}` : `${meta.name} · 当前浏览器账号`);
   safeText('scope', meta.scopeNote);
-  safeText('open-site', `在 ${meta.name} 官网查看 ↗`);
+  $('native-setup').hidden = activeProvider !== 'antigravity';
+  safeText('native-install-command', `node scripts/native/install.mjs --extension-id ${chrome.runtime.id}`);
+  if (activeProvider === 'antigravity') {
+    safeText('onboarding-text', '连接本机 Antigravity 登录，查看各模型组的 5 小时和每周剩余额度。首次使用需安装下方连接器。');
+    safeText('connect', '连接本机账号');
+    safeText('onboarding-meta', '凭据留在原客户端；插件只接收额度和遮蔽后的账号信息。');
+    if (!usage) safeText('account', 'Antigravity · 本机客户端账号');
+  }
+  safeText('open-site', activeProvider === 'antigravity' ? '官方额度查看说明 ↗' : `在 ${meta.name} 官网查看 ↗`);
 
   $('notice').hidden = true;
   if (state.error) {
@@ -145,8 +153,8 @@ function render() {
     );
   } else if (usage?.limitReached || usage?.allowed === false) {
     notice(
-      '套餐额度已受限',
-      '当前套餐的用量达到限制。请在官网查看适用窗口与恢复时间。',
+      activeProvider === 'antigravity' ? '部分模型组额度已用尽' : '套餐额度已受限',
+      activeProvider === 'antigravity' ? '请查看下方各组剩余值。同组模型共享限额，其他仍有额度的组可继续使用。' : '当前套餐的用量达到限制。请在官网查看适用窗口与恢复时间。',
       '在官网查看',
       () => openSite(activeProvider),
     );
@@ -169,10 +177,10 @@ function render() {
     meter.querySelector('span').style.width = `${w.remainingPercent}%`;
     row.querySelector('.used').textContent = `已用 ${formatPercent(w.usedPercent)}%`;
     const time = row.querySelector('time');
-    time.dateTime = new Date(w.resetAt).toISOString();
-    time.textContent = `${w.resetAt <= now ? '重置时间已到，待确认' : '重置于'} ${when(w.resetAt)}`;
+    if (w.resetAt != null) time.dateTime = new Date(w.resetAt).toISOString();
+    time.textContent = w.resetAt == null ? '重置时间未提供' : `${w.resetAt <= now ? '重置时间已到，待确认' : '重置于'} ${when(w.resetAt)}`;
     row.classList.toggle('low', w.remainingPercent <= 10);
-    row.classList.toggle('expired', w.resetAt <= now);
+    row.classList.toggle('expired', w.resetAt != null && w.resetAt <= now);
     container.append(row);
   }
   $('no-windows').hidden = !usage || usage.windows.length > 0;
@@ -266,6 +274,7 @@ function renderResetCards(usage, now) {
 }
 
 function planLabel(providerId, plan) {
+  if (providerId === 'antigravity') return 'Antigravity';
   if (providerId === 'gemini') {
     return ({
       TIER1: 'Gemini Pro',
@@ -356,10 +365,7 @@ safeText('version', `v${chrome.runtime.getManifest().version}`);
 
 try {
   current = await message('get');
-  // Default to Gemini if only Gemini is connected; otherwise start on ChatGPT.
-  if (!current.settings.providers.chatgpt.connected && current.settings.providers.gemini.connected) {
-    activeProvider = 'gemini';
-  }
+  activeProvider = PROVIDERS.find(id => current.settings.providers[id].connected) ?? 'chatgpt';
   render();
   for (const id of PROVIDERS) {
     const st = current.providers[id];

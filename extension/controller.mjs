@@ -16,10 +16,10 @@ function isValidUsage(u) {
   }
   const validWindows = u.windows.every(w =>
     w && typeof w.id === 'string' && typeof w.group === 'string'
-    && [w.usedPercent, w.remainingPercent, w.windowSeconds, w.resetAt].every(Number.isFinite)
+    && [w.usedPercent, w.remainingPercent, w.windowSeconds].every(Number.isFinite)
     && w.usedPercent >= 0 && w.usedPercent <= 100 && w.remainingPercent >= 0 && w.remainingPercent <= 100
     && Math.abs(w.usedPercent + w.remainingPercent - 100) < 0.0001
-    && w.windowSeconds > 0 && w.resetAt > 0 && w.resetAt <= 8640000000000000
+    && w.windowSeconds > 0 && (w.resetAt === null || (Number.isFinite(w.resetAt) && w.resetAt > 0 && w.resetAt <= 8640000000000000))
   );
   if (!validWindows) return false;
   if (!validTime(u.identityCheckedAt)) return false;
@@ -55,11 +55,12 @@ export function createController({
   let providers = {
     chatgpt: { ...DEFAULT_PROVIDER_STATE },
     gemini: { ...DEFAULT_PROVIDER_STATE },
+    antigravity: { ...DEFAULT_PROVIDER_STATE },
   };
   let settings = settingsOf(DEFAULT_SETTINGS);
   let storageError = false;
-  const flights = { chatgpt: null, gemini: null };
-  const generations = { chatgpt: 0, gemini: 0 };
+  const flights = { chatgpt: null, gemini: null, antigravity: null };
+  const generations = { chatgpt: 0, gemini: 0, antigravity: 0 };
   let queue = Promise.resolve();
 
   const serialize = fn => {
@@ -96,7 +97,7 @@ export function createController({
       const time = now();
       const rawProviders = saved?.providers && typeof saved.providers === 'object'
         ? saved.providers
-        : { chatgpt: saved?.state, gemini: null };
+        : { chatgpt: saved?.state, gemini: null, antigravity: null };
       for (const id of PROVIDERS) {
         providers[id] = sanitizeProviderState(rawProviders[id], settings.providers[id].connected, time);
       }

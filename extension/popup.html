@@ -22,6 +22,9 @@
           <span class="tab-brand"><i class="brand-dot gemini" aria-hidden="true"></i>Gemini</span>
           <span id="tab-gemini-stat" class="tab-stat">未连接</span>
         </button>
+        <button id="tab-antigravity" class="provider-tab" role="tab" aria-selected="false" data-provider="antigravity">
+          <span class="tab-brand">Antigravity</span><span id="tab-antigravity-stat" class="tab-stat">未连接</span>
+        </button>
       </div>
       <div class="title-row"><h1 id="page-title">套餐额度</h1><button id="refresh" class="secondary">刷新</button></div>
       <p id="account" class="meta">ChatGPT · 当前浏览器账号</p>
@@ -35,6 +38,7 @@
         <button id="connect" class="primary wide">连接 ChatGPT 账号</button>
         <p id="onboarding-meta" class="meta">仅连接 chatgpt.com；令牌不落盘，用量留在本机。无需 API Key。</p>
       </div>
+      <details id="native-setup" hidden><summary>安装 Antigravity 本地连接器</summary><p>先下载并解压连接器，用 Node.js 20+ 运行下面的命令。需本机已登录 Antigravity / T3 Code，且安装 curl。浏览器账号与本机账号可能不同。</p><code id="native-install-command"></code><p>只读取现有文件登录凭据，不复制令牌。登录过期时请在原客户端重新认证。暂不支持仅存储于系统钥匙串的登录。</p><a href="https://github.com/Erhao/token-usage/releases/latest" target="_blank" rel="noreferrer">下载 token-usage-antigravity-connector.zip ↗</a></details>
       <div id="data" hidden>
         <div id="windows"></div>
         <div id="no-windows" class="empty" hidden><h2>暂未提供额度窗口</h2><p>这个账号的接口没有返回额度百分比，不代表剩余为零。请以官网显示为准。</p></div>
@@ -61,17 +65,18 @@
         <label class="field" for="interval">刷新频率<select id="interval"><option value="60">每 1 分钟</option><option value="120">每 2 分钟</option><option value="300">每 5 分钟</option><option value="600">每 10 分钟</option></select></label>
         <p class="meta">浏览器关闭时停止；休眠期间的更新可能延后。暂停后仍可手动刷新。</p>
         <label class="switch-row"><span>工具栏显示剩余百分比</span><input type="checkbox" id="showBadge"></label>
-        <p class="meta">开启时图标上半区显示双横条、底部显示数字角标；关闭时自动切换为全画布双竖柱。</p>
-        <label class="field" for="badgeSource">角标优先显示<select id="badgeSource"><option value="lowest">自动显示最低值（推荐）</option><option value="chatgpt">仅显示 ChatGPT</option><option value="gemini">仅显示 Gemini</option></select></label>
+        <p class="meta">开启时图标上半区显示各服务横条、底部显示数字角标；关闭时自动切换为全画布各服务竖柱。</p>
+        <label class="field" for="badgeSource">角标优先显示<select id="badgeSource"><option value="lowest">自动显示最低值（推荐）</option><option value="chatgpt">仅显示 ChatGPT</option><option value="gemini">仅显示 Gemini 网页</option><option value="antigravity">仅显示 Antigravity</option></select></label>
         <label class="field" for="theme">外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
         <p id="save-status" class="meta" role="status" aria-live="polite">更改后自动保存</p>
       </form>
-      <details><summary>登录、账号与隐私</summary><p>插件分别读取当前浏览器已登录的 ChatGPT 与 Google Gemini 套餐额度。检测到账号变更时清除旧额度并重新读取。支持标准浏览器窗口，不在无痕模式运行。</p><p>不收集浏览记录，不上传数据，不保存密码、Cookie 或访问令牌。缓存只包含额度、账号指纹及遮蔽后的邮箱。</p></details>
+      <details><summary>登录、账号与隐私</summary><p>ChatGPT 与 Gemini 网页使用浏览器登录；Antigravity 使用本机连接器读取原客户端登录文件。检测到账号变更时清除旧额度并重新读取。支持标准浏览器窗口，不在无痕模式运行。</p><p>不收集浏览记录，不上传数据，不保存密码、Cookie 或访问令牌。缓存只包含额度、账号指纹及遮蔽后的邮箱。</p></details>
       <details><summary>安装与自动更新</summary><p>使用配套 updater 自动下载 GitHub 最新版，校验文件并更新同一个安装目录。更新后在扩展管理页点击“重新加载”，原设置会保留。</p><p>在未通过商店安装时，浏览器不允许插件自行替换安装文件。请保留 updater 文件夹供以后使用。</p><a href="https://github.com/Erhao/token-usage/releases" target="_blank" rel="noreferrer">下载 updater / 查看发布记录 ↗</a></details>
       <details><summary>故障排查</summary><p>登录后仍无法读取：先在官网完成安全验证，确认扩展的站点访问权限设为允许 chatgpt.com 与 gemini.google.com，再回来刷新。接口变化时请更新插件。</p><p>额度和官网短暂不一致可能来自缓存或统计延迟；重置时间已过但未读取成功时，不会自动假定额度恢复为 100%。</p></details>
       <div class="disconnect-group">
         <button id="disconnect-chatgpt" class="danger wide" data-provider="chatgpt">断开 ChatGPT 并清除缓存</button>
         <button id="disconnect-gemini" class="danger wide" data-provider="gemini">断开 Gemini 并清除缓存</button>
+        <button id="disconnect-antigravity" class="danger wide" data-provider="antigravity">断开 Antigravity 并清除缓存</button>
       </div>
       <p class="meta">只清除插件中的本地用量缓存，不会退出官网账号或修改你的套餐。</p>
     </section>

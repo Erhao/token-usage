@@ -1,3 +1,4 @@
+import { readAntigravityUsage } from './antigravity-api.mjs';
 import { readUsage } from './api.mjs';
 import { readGeminiUsage } from './gemini-api.mjs';
 import { createController } from './controller.mjs';
@@ -32,8 +33,10 @@ const controller = createController({
   fetchers: {
     chatgpt: readUsage,
     gemini: readGeminiUsage,
+    antigravity: readAntigravityUsage,
   },
   hasPermissions: {
+    antigravity: () => chrome.permissions.contains({ permissions: ['nativeMessaging'] }),
     chatgpt: () => chrome.permissions.contains({ origins: [PROVIDER_META.chatgpt.origin] }),
     gemini: () => chrome.permissions.contains({ origins: [PROVIDER_META.gemini.origin] }),
   },

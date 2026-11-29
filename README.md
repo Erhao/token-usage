@@ -1,8 +1,14 @@
 # Token Usage
 
-Chrome / Edge 浏览器插件：在工具栏查看 ChatGPT 套餐剩余额度，打开面板查看统计窗口、重置时间、Credits 和数据更新时间。支持后台轮询，不需要一直打开 Usage 页面。
+Chrome / Edge 浏览器插件：在工具栏查看 ChatGPT、Gemini 网页和 Antigravity 的独立套餐剩余额度，打开面板查看统计窗口、重置时间、Credits 和数据更新时间。支持后台轮询，不需要一直打开 Usage 页面。
 
 这是独立工具，使用 ChatGPT 网页的内部只读接口，与 OpenAI 无隶属关系。它显示套餐限额，**不是普通聊天的 token 总量**，也不是 API Platform 的账单。
+
+## Antigravity 独立额度（0.4.0）
+
+Gemini 官方网页的 0% 不代表 Antigravity 仍有额度。新增 Antigravity 标签通过本地连接器读取真实模型组额度，包括 5 小时、每周剩余与恢复时间。
+
+**需额外安装连接器**：下载发行附件 `token-usage-antigravity-connector.zip`，按插件标签内的命令安装。只支持已保存为文件的 Antigravity 登录，包含 T3 Code 管理的登录；暂不支持仅存于系统钥匙串的登录。原客户端需维持凭据有效；过期后显示登录失效，不自动打开登录或续期。[安装步骤与限制](docs/antigravity-connector.md)
 
 ## 安装
 
@@ -64,7 +70,7 @@ updater 的在线下载依赖仓库已有公开 GitHub Release；仅配置 workf
 
 ## 隐私与权限
 
-扩展仅申请 `storage`、`alarms` 与 `https://chatgpt.com/*` 的站点访问权限。
+扩展申请 `storage`、`alarms`、`nativeMessaging`，以及 ChatGPT 和 Gemini 网页的站点访问权限。nativeMessaging 仅用于已安装的 Antigravity 本地连接器。
 不申请 cookies、debugger、全站访问或浏览历史权限，不注入其他网页，不连接自建服务器。
 
 每次读取在后台内存中获取并使用 access token，不将完整 session、令牌、密码或 Cookie 写入 storage、日志、诊断输出或下载文件。
@@ -109,6 +115,7 @@ node scripts/preview.mjs
 
 - `token-usage-extension-版本.zip` 与 `.sha256`
 - `token-usage-updater.zip` 与 `.sha256`
+- `token-usage-antigravity-connector.zip` 与 `.sha256`
 
 更新 `package.json`、`package-lock.json` 与 `extension/manifest.json` 中的版本，再按发布流程创建标签。仓库地址固定为 `Erhao/token-usage`，updater 仅从该仓库的正式 Release 获取安装包，不执行远程脚本。
 

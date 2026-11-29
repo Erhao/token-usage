@@ -20,3 +20,8 @@ await writeFile(join('release', name), zip);
 await writeFile(join('release', name + '.sha256'), `${createHash('sha256').update(zip).digest('hex')}  ${name}\n`);
 await packageUpdater(process.cwd(), 'release');
 console.log(`已生成 release/${name} 和 token-usage-updater.zip（均含 SHA256 校验文件）。`);
+const connectorFiles = ['scripts/native/install.mjs', 'scripts/native/host.mjs', 'extension/antigravity-api.mjs', 'extension/api.mjs', 'extension/reset-cards.mjs', 'docs/antigravity-connector.md'];
+const connectorZip = createZip(await Promise.all(connectorFiles.map(async name => ({ name, data: await readFile(name) }))));
+const connectorName = 'token-usage-antigravity-connector.zip';
+await writeFile(join('release', connectorName), connectorZip);
+await writeFile(join('release', `${connectorName}.sha256`), `${createHash('sha256').update(connectorZip).digest('hex')}  ${connectorName}\n`);

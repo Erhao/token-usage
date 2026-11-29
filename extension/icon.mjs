@@ -91,6 +91,8 @@ function drawAtSize(presentation, size, createCanvas) {
 
     if (active.length === 1) {
       drawHorizontalBar(ctx, active[0], 5 * s, 7.5 * s, 22 * s, 5 * s);
+    } else if (active.length === 3) {
+      active.forEach((item, i) => drawHorizontalBar(ctx, item, 5 * s, (4.5 + i * 4.4) * s, 22 * s, 2.7 * s));
     } else if (active.length >= 2) {
       drawHorizontalBar(ctx, active[0], 5 * s, 5.2 * s, 22 * s, 3.6 * s);
       drawHorizontalBar(ctx, active[1], 5 * s, 11.2 * s, 22 * s, 3.6 * s);
@@ -106,6 +108,8 @@ function drawAtSize(presentation, size, createCanvas) {
 
     if (active.length === 1) {
       drawVerticalBar(ctx, active[0], 11 * s, 5.5 * s, 10 * s, 21 * s);
+    } else if (active.length === 3) {
+      active.forEach((item, i) => drawVerticalBar(ctx, item, (5.5 + i * 7.5) * s, 5.5 * s, 6 * s, 21 * s));
     } else if (active.length >= 2) {
       drawVerticalBar(ctx, active[0], 6.5 * s, 5.5 * s, 7.5 * s, 21 * s);
       drawVerticalBar(ctx, active[1], 18 * s, 5.5 * s, 7.5 * s, 21 * s);

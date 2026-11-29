@@ -1,4 +1,4 @@
-export const PROVIDERS = Object.freeze(['chatgpt', 'gemini']);
+export const PROVIDERS = Object.freeze(['chatgpt', 'gemini', 'antigravity']);
 
 export const PROVIDER_META = Object.freeze({
   chatgpt: Object.freeze({
@@ -11,6 +11,13 @@ export const PROVIDER_META = Object.freeze({
     badgeColor: '#0d8a6a',
     scopeNote: '额度在 Codex、Work 等功能间共享，不等于普通聊天的 token 总量。',
   }),
+  antigravity: Object.freeze({
+    id: 'antigravity', name: 'Antigravity',
+    origin: 'https://antigravity.google/*', host: 'antigravity.google',
+    usageUrl: 'https://antigravity.google/docs/cli/commands/usage',
+    barColor: '#d49b35', badgeColor: '#96701f',
+    scopeNote: 'Antigravity 独立额度；同组模型共享 5 小时与每周限额，不等于 Gemini 网页用量。',
+  }),
   gemini: Object.freeze({
     id: 'gemini',
     name: 'Gemini',
@@ -19,7 +26,7 @@ export const PROVIDER_META = Object.freeze({
     usageUrl: 'https://gemini.google.com/usage',
     barColor: '#4e86f7',
     badgeColor: '#2f63c8',
-    scopeNote: '额度为 Gemini 网页版订阅限额，高级模型和功能可能会消耗更多额度。',
+    scopeNote: '仅为 Gemini 网页版额度，不包含 Antigravity。',
   }),
 });
 
@@ -41,6 +48,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   providers: Object.freeze({
     chatgpt: Object.freeze({ connected: false }),
     gemini: Object.freeze({ connected: false }),
+    antigravity: Object.freeze({ connected: false }),
   }),
 });
 
@@ -55,11 +63,12 @@ export function settingsOf(value = {}) {
     autoRefresh: value?.autoRefresh !== false,
     interval: [60, 120, 300, 600].includes(value?.interval) ? value.interval : 60,
     showBadge: value?.showBadge !== false,
-    badgeSource: ['lowest', 'chatgpt', 'gemini'].includes(value?.badgeSource) ? value.badgeSource : 'lowest',
+    badgeSource: ['lowest', 'chatgpt', 'gemini', 'antigravity'].includes(value?.badgeSource) ? value.badgeSource : 'lowest',
     theme: ['system', 'light', 'dark'].includes(value?.theme) ? value.theme : 'system',
     providers: {
       chatgpt: { connected: rawProviders.chatgpt ? rawProviders.chatgpt.connected === true : legacyConnected },
       gemini: { connected: rawProviders.gemini?.connected === true },
+      antigravity: { connected: rawProviders.antigravity?.connected === true },
     },
   };
 }
@@ -70,7 +79,7 @@ export function isStale(state, settings, now = Date.now()) {
     || !!state.error
     || now < usage.fetchedAt - 60000
     || now - usage.fetchedAt > Math.max(settings.interval * 2000, 120000)
-    || usage.windows.some(w => w.resetAt <= now);
+    || usage.windows.some(w => w.resetAt != null && w.resetAt <= now);
 }
 
 export function limitingWindow(usage) {
@@ -198,6 +207,10 @@ export function failureState(previous, error, now = Date.now()) {
 }
 
 export function errorCopyFor(providerId, code) {
+  if (providerId === 'antigravity') {
+    if (code === 'native') return ['需要本地连接器', '请按下方安装说明安装 Antigravity 连接器，然后重新连接。'];
+    if (code === 'auth') return ['本机登录已失效', '请在 Antigravity / T3 Code 中重新认证或刷新登录后重试；连接器不会自动发起登录。'];
+  }
   const meta = PROVIDER_META[providerId] ?? PROVIDER_META.chatgpt;
   const map = {
     auth: [`请登录 ${meta.name}`, `无法读取登录状态：可能尚未登录、会话过期，或浏览器拦截了登录 Cookie。打开官网确认登录后，再回来点“重新连接”。`],

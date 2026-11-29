@@ -52,6 +52,29 @@ try {
   await page.screenshot({ path: 'test-results/onboarding.png', fullPage: true });
   console.log('PASS: real Manifest V3 worker and onboarding load with minimum permissions');
 
+  // Real popup + service worker; only the native transport is controlled here.
+  await worker.evaluate(() => {
+    chrome.runtime.sendNativeMessage = async () => ({identity: 'a'.repeat(64),label: 'lo•••@example.test',summary:{groups:[
+      {displayName:'Gemini Models',buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:0,resetTime:new Date(Date.now()+3600000).toISOString()},{bucketId:'gemini-weekly',window:'weekly',remainingFraction:.65}]},
+      {displayName:'Claude and GPT models',buckets:[{bucketId:'3p-5h',window:'5h',remainingFraction:1}]}
+    ]}});
+  });
+  await page.locator('#tab-antigravity').click();
+  assert.match(await page.locator('#native-install-command').textContent(),new RegExp(id));
+  await page.locator('#connect').click();
+  await page.waitForFunction(() => document.querySelector('#tab-antigravity-stat').textContent === '0%');
+  assert.match(await page.locator('#windows').textContent(),/Gemini Models/);
+  assert.match(await page.locator('#windows').textContent(),/Claude and GPT/);
+  assert.match(await page.locator('#windows').textContent(),/重置时间未提供/);
+  await page.setViewportSize({width:390,height:844});
+  await page.screenshot({path:'test-results/antigravity-light.png',fullPage:true});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({width:320,height:844});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.evaluate(() => chrome.runtime.sendMessage({type:'disconnect',provider:'antigravity'}));
+  await page.locator('#tab-chatgpt').click();
+  console.log('PASS: Antigravity distinct quotas, zero, missing reset time, native setup, narrow popup');
+
   async function scenario(mode = 'success', data = rawUsage(), cards = rawResetCards(), geminiData = rawGeminiUsage()) {
     await worker.evaluate(({ mode, data, cards, geminiData }) => {
       globalThis.testMode = mode;
