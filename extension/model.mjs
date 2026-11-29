@@ -94,13 +94,17 @@ export function formatPercent(n) {
   return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(n);
 }
 
-export function windowLabel(window) {
+export function windowPeriodLabel(window) {
   const s = window.windowSeconds;
   const period = s % 604800 === 0 ? `${s / 604800} 周`
     : s % 86400 === 0 ? `${s / 86400} 天`
     : s % 3600 === 0 ? `${s / 3600} 小时`
     : `${Math.ceil(s / 60)} 分钟`;
-  return `${window.group ? `${window.group} · ` : ''}${s === 604800 ? '每周额度' : `${period}额度`}`;
+  return s === 604800 ? '每周额度' : `${period}额度`;
+}
+
+export function windowLabel(window) {
+  return `${window.group ? `${window.group} · ` : ''}${windowPeriodLabel(window)}`;
 }
 
 export function providerSummary(id, state, settings, now = Date.now()) {

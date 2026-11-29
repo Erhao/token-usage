@@ -21,3 +21,13 @@
 @media(prefers-reduced-motion:no-preference){button{transition:background-color .12s,opacity .12s}}
 
 .provider-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}.provider-tab{min-width:0;padding:8px 5px;flex-direction:column;gap:4px}.tab-stat{white-space:nowrap}.tab-brand{font-size:12px}#native-install-command{display:block;overflow-wrap:anywhere;font-size:12px;margin:12px 0}main[data-provider="antigravity"]{--data:#b17f27}
+.quota-group{margin-top:16px}
+.quota-group-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px}
+.quota-group-title{font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.quota-group-stat{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.quota-group-stat.low{color:var(--negative);font-weight:600}
+.quota-group-body{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:0 14px}
+.quota-group-body .quota{padding:14px 0 12px}
+.quota-group-body .quota:last-child{border-bottom:0}
+.quota-group-body .percent{font-size:24px}
+.quota-group-body .meter{margin:10px 0 8px}

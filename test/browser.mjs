@@ -63,8 +63,9 @@ try {
   assert.match(await page.locator('#native-install-command').textContent(),new RegExp(id));
   await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelector('#tab-antigravity-stat').textContent === '0%');
-  assert.match(await page.locator('#windows').textContent(),/Gemini Models/);
-  assert.match(await page.locator('#windows').textContent(),/Claude and GPT/);
+  assert.equal(await page.locator('#windows .quota-group').count(), 2);
+  assert.deepEqual(await page.locator('#windows .quota-group-title').allTextContents(), ['Gemini Models', 'Claude and GPT models']);
+  assert.match(await page.locator('#windows .quota-group').first().locator('.quota h2').first().textContent(), /^5 小时额度$/);
   assert.match(await page.locator('#windows').textContent(),/重置时间未提供/);
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:'test-results/antigravity-light.png',fullPage:true});

@@ -6,6 +6,7 @@ import {
   isStale,
   providerSummary,
   windowLabel,
+  windowPeriodLabel,
 } from './model.mjs';
 import { resetCardPresentation } from './reset-card-view.mjs';
 
@@ -163,9 +164,10 @@ function render() {
   const container = $('windows');
   container.replaceChildren();
   container.setAttribute('aria-busy', String(state.status === 'loading'));
-  for (const w of usage?.windows ?? []) {
+  const renderWindowRow = (w, grouped = false) => {
     const row = $('window-template').content.firstElementChild.cloneNode(true);
-    row.querySelector('h2').textContent = windowLabel(w);
+    const title = grouped ? windowPeriodLabel(w) : windowLabel(w);
+    row.querySelector('h2').textContent = title;
     const pct = row.querySelector('.percent');
     pct.append(document.createTextNode(`${formatPercent(w.remainingPercent)}%`));
     const small = document.createElement('small');
@@ -181,7 +183,40 @@ function render() {
     time.textContent = w.resetAt == null ? '重置时间未提供' : `${w.resetAt <= now ? '重置时间已到，待确认' : '重置于'} ${when(w.resetAt)}`;
     row.classList.toggle('low', w.remainingPercent <= 10);
     row.classList.toggle('expired', w.resetAt != null && w.resetAt <= now);
-    container.append(row);
+    return row;
+  };
+  const groupSections = new Map();
+  for (const w of usage?.windows ?? []) {
+    if (!w.group) {
+      container.append(renderWindowRow(w, false));
+      continue;
+    }
+    let entry = groupSections.get(w.group);
+    if (!entry) {
+      const section = document.createElement('section');
+      section.className = 'quota-group';
+      const head = document.createElement('div');
+      head.className = 'quota-group-head';
+      const heading = document.createElement('h2');
+      heading.className = 'quota-group-title';
+      heading.textContent = w.group;
+      const stat = document.createElement('span');
+      stat.className = 'quota-group-stat';
+      head.append(heading, stat);
+      const body = document.createElement('div');
+      body.className = 'quota-group-body';
+      section.append(head, body);
+      container.append(section);
+      entry = { section, stat, body, minRemaining: w.remainingPercent };
+      groupSections.set(w.group, entry);
+    } else if (w.remainingPercent < entry.minRemaining) {
+      entry.minRemaining = w.remainingPercent;
+    }
+    entry.body.append(renderWindowRow(w, true));
+  }
+  for (const entry of groupSections.values()) {
+    entry.stat.textContent = `${formatPercent(entry.minRemaining)}% 剩余`;
+    entry.stat.classList.toggle('low', entry.minRemaining <= 10);
   }
   $('no-windows').hidden = !usage || usage.windows.length > 0;
 
