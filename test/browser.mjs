@@ -42,7 +42,8 @@ const authServer = createServer({
     const validSignature = request.headers.authorization === `SAPISIDHASH ${time}_${hash} SAPISID3PHASH ${time}_${hash}`;
     const cookieSeen = (request.headers.cookie ?? '').includes(`__Secure-3PAPISID=${antigravityCookie}`);
     const xOrigin = request.headers['x-origin'];
-    antigravityRequests.push({ method, origin, xOrigin, validRequest, validSignature, cookieSeen });
+    const referer = request.headers.referer;
+    antigravityRequests.push({ method, origin, referer, xOrigin, validRequest, validSignature, cookieSeen });
     const rateLimited = !isProfile && antigravityRateLimited;
     let status = 200;
     let payload = isProfile ? rawAntigravityProfile()
@@ -175,7 +176,7 @@ try {
   await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelector('#tab-antigravity-stat').textContent === '0%');
   const antigravityRequestPair = ['GetUserProfile', 'GetUserQuotaSummary'].map(method => ({
-    method, origin: `chrome-extension://${id}`, xOrigin: undefined, validRequest: true, validSignature: true, cookieSeen: true,
+    method, origin: 'https://antigravity.google.com', referer: 'https://antigravity.google.com/', xOrigin: undefined, validRequest: true, validSignature: true, cookieSeen: true,
   }));
   assert.deepEqual(antigravityRequests, antigravityRequestPair);
   assert.equal(await page.locator('#windows .quota-group').count(), 2);

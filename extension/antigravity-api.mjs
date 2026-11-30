@@ -19,7 +19,7 @@ export async function buildFirstPartyAuthHeader({
   sapisid = null,
   sapisid1p = null,
   sapisid3p = null,
-  origin = globalThis.location?.origin ?? ANTIGRAVITY_ORIGIN,
+  origin = ANTIGRAVITY_ORIGIN,
   nowSeconds = Math.floor(Date.now() / 1000),
 } = {}) {
   const parts = [];

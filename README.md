@@ -68,7 +68,7 @@ updater 的在线下载依赖仓库已有公开 GitHub Release；仅配置 workf
 
 ## 隐私与权限
 
-扩展申请 `storage`、`alarms`、`cookies`，以及 `chatgpt.com`、`antigravity.google.com` 与 `aicode.clients6.google.com` 的站点访问权限。`cookies` 仅用于读取 `antigravity.google.com` 的登录态计算请求签名。
+扩展申请 `storage`、`alarms`、`cookies`、`declarativeNetRequestWithHostAccess`，以及 `chatgpt.com`、`antigravity.google.com` 与 `aicode.clients6.google.com` 的站点访问权限。`cookies` 仅用于读取 `antigravity.google.com` 的登录态计算请求签名，`declarativeNetRequestWithHostAccess` 仅用于将 `aicode.clients6.google.com` 的 Antigravity 用量接口 `Origin`/`Referer` 设为 `https://antigravity.google.com`。
 不申请 `nativeMessaging`、`debugger`、全站访问或浏览历史权限，不注入其他网页，不连接自建服务器。
 
 每次读取在后台内存中获取并使用 access token，不将完整 session、令牌、密码或 Cookie 写入 storage、日志、诊断输出或下载文件。

@@ -1,0 +1,18 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Origin", "operation": "set", "value": "https://antigravity.google.com" },
+        { "header": "Referer", "operation": "set", "value": "https://antigravity.google.com/" }
+      ]
+    },
+    "condition": {
+      "requestDomains": ["aicode.clients6.google.com"],
+      "urlFilter": "/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/",
+      "resourceTypes": ["xmlhttprequest", "other"]
+    }
+  }
+]

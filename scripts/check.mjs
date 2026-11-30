@@ -6,9 +6,9 @@ const manifest = JSON.parse(await readFile('extension/manifest.json'));
 const pkg = JSON.parse(await readFile('package.json'));
 assert.equal(manifest.version, pkg.version);
 assert.equal(manifest.manifest_version, 3);
-assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'cookies']);
+assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'cookies', 'declarativeNetRequestWithHostAccess']);
 assert.deepEqual(manifest.host_permissions, ['https://chatgpt.com/*', 'https://antigravity.google.com/*', 'https://aicode.clients6.google.com/*']);
-for (const file of [manifest.background.service_worker, manifest.action.default_popup, ...Object.values(manifest.icons)]) await access(join('extension', file));
+for (const file of [manifest.background.service_worker, manifest.action.default_popup, ...(manifest.declarative_net_request?.rule_resources ?? []).map(r => r.path), ...Object.values(manifest.icons)]) await access(join('extension', file));
 async function walk(dir) {
   for (const ent of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, ent.name);
