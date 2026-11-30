@@ -79,6 +79,13 @@ test('buildFirstPartyAuthHeader computes SAPISIDHASH schemes and returns null wh
     await buildFirstPartyAuthHeader({ sapisid3p: 'sid-3p', nowSeconds: 1700000000 }),
     `SAPISIDHASH 1700000000_${hash} SAPISID3PHASH 1700000000_${hash}`,
   );
+
+  const extensionOrigin = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const extensionHash = createHash('sha1').update(`1700000000 sid-a ${extensionOrigin}`).digest('hex');
+  assert.equal(
+    await buildFirstPartyAuthHeader({ sapisid: 'sid-a', origin: extensionOrigin, nowSeconds: 1700000000 }),
+    `SAPISIDHASH 1700000000_${extensionHash}`,
+  );
 });
 
 test('parseAntigravityProfile extracts email and plan from JSPB array or object', () => {
@@ -109,7 +116,8 @@ test('readAntigravityUsage calls profile then quota with SAPISIDHASH and never r
     assert.equal(call.credentials, 'include');
     assert.equal(call.body, '[]');
     assert.equal(call.headers['X-Goog-Api-Key'], ANTIGRAVITY_API_KEY);
-    assert.equal(call.headers['X-Origin'], ANTIGRAVITY_ORIGIN);
+    assert.equal(new Headers(call.headers).has('x-origin'), false);
+    assert.equal(call.headers['X-Goog-AuthUser'], '0');
     assert.equal(call.headers['Content-Type'], 'application/json+protobuf');
     assert.match(call.headers.Authorization, /^SAPISIDHASH 1700000000_[a-f0-9]{40} SAPISID3PHASH 1700000000_[a-f0-9]{40}$/);
   }
@@ -120,6 +128,22 @@ test('readAntigravityUsage calls profile then quota with SAPISIDHASH and never r
   const serialized = JSON.stringify(usage);
   for (const secret of ['secret-sapisid', 'secret-3p', 'private-ag@gmail.com']) {
     assert.ok(!serialized.includes(secret));
+  }
+});
+
+test('Antigravity records a fixed reason for XD3 origin mismatches', async () => {
+  const message = "Bad request: Origin doesn't match Host for XD3.";
+  for (const response of [
+    json([3, message], 400),
+    new Response('', { status: 400, headers: { 'grpc-status': '3', 'grpc-message': encodeURIComponent(message) } }),
+  ]) {
+    await assert.rejects(readAntigravityUsage({
+      getCookie: async () => 'sid',
+      fetchImpl: async () => response,
+    }), {
+      code: 'endpoint',
+      rpcError: { method: 'GetUserProfile', httpStatus: 400, rpcCode: 3, reason: 'XD3_ORIGIN_MISMATCH' },
+    });
   }
 });
 

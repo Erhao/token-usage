@@ -19,7 +19,7 @@ export async function buildFirstPartyAuthHeader({
   sapisid = null,
   sapisid1p = null,
   sapisid3p = null,
-  origin = ANTIGRAVITY_ORIGIN,
+  origin = globalThis.location?.origin ?? ANTIGRAVITY_ORIGIN,
   nowSeconds = Math.floor(Date.now() / 1000),
 } = {}) {
   const parts = [];
@@ -183,6 +183,7 @@ const RPC_STATUS_NAMES = [
   'ABORTED', 'OUT_OF_RANGE', 'UNIMPLEMENTED', 'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS',
   'UNAUTHENTICATED',
 ];
+const XD3_ORIGIN_MISMATCH_MESSAGE = "Bad request: Origin doesn't match Host for XD3.";
 
 function rpcStatusCode(value) {
   const code = typeof value === 'string' && /^\d{1,2}$/.test(value) ? Number(value) : value;
@@ -216,6 +217,7 @@ async function rpcCall(url, authHeader, { fetchImpl, timeoutMs, now }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), timeoutMs);
   try {
+    // Use Chrome's Origin. Adding X-Origin triggers Google's XD3 host check.
     const response = await fetchImpl(url, {
       method: 'POST',
       credentials: 'include',
@@ -228,7 +230,6 @@ async function rpcCall(url, authHeader, { fetchImpl, timeoutMs, now }) {
         'Content-Type': 'application/json+protobuf',
         'X-Goog-Api-Key': ANTIGRAVITY_API_KEY,
         'X-Goog-AuthUser': '0',
-        'X-Origin': ANTIGRAVITY_ORIGIN,
         'X-User-Agent': 'grpc-web-javascript/0.1',
       },
       body: '[]',
@@ -253,6 +254,13 @@ async function rpcCall(url, authHeader, { fetchImpl, timeoutMs, now }) {
       httpStatus: response.status,
       rpcCode,
     };
+    const message = Array.isArray(payload) ? payload[1] : (payload?.error ?? payload)?.message;
+    const grpcMessage = response.headers.get('grpc-message');
+    if (rpcCode === 3 && (message === XD3_ORIGIN_MISMATCH_MESSAGE
+      || grpcMessage === XD3_ORIGIN_MISMATCH_MESSAGE
+      || grpcMessage === encodeURIComponent(XD3_ORIGIN_MISMATCH_MESSAGE))) {
+      error.rpcError.reason = 'XD3_ORIGIN_MISMATCH';
+    }
     throw error;
   } catch (error) {
     if (error instanceof UsageError) throw error;
@@ -284,7 +292,6 @@ export async function readAntigravityUsage({
     sapisid,
     sapisid1p,
     sapisid3p,
-    origin: ANTIGRAVITY_ORIGIN,
     nowSeconds: Math.floor(now() / 1000),
   });
   if (!authHeader) throw new UsageError('auth');

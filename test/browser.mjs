@@ -21,24 +21,43 @@ const errors = [];
 let sessionCookieSeen = false, usageCookieSeen = false, bearerSeen = false;
 const antigravityRequests = [];
 let antigravityRateLimited = false;
+let antigravityFiveHour = 0;
 const antigravityCookie = 'synthetic-google-3p-cookie';
 const authServer = createServer({
   key: await readFile('scripts/update/fixtures/proxy-test-key.pem'),
   cert: await readFile('scripts/update/fixtures/proxy-test-cert.pem'),
-}, (request, response) => {
+}, async (request, response) => {
   if (request.headers.host?.startsWith('aicode.clients6.google.com:')) {
     const method = request.url.split('/').at(-1);
     const isProfile = method === 'GetUserProfile';
+    const origin = request.headers.origin;
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const validRequest = request.method === 'POST'
+      && ['GetUserProfile', 'GetUserQuotaSummary'].includes(method)
+      && request.url === `/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/${method}`
+      && request.headers['content-type'] === 'application/json+protobuf' && body === '[]';
     const time = request.headers.authorization?.match(/^SAPISIDHASH (\d+)_/)?.[1];
-    const hash = createHash('sha1').update(`${time} ${antigravityCookie} https://antigravity.google.com`).digest('hex');
+    const hash = createHash('sha1').update(`${time} ${antigravityCookie} ${origin}`).digest('hex');
     const validSignature = request.headers.authorization === `SAPISIDHASH ${time}_${hash} SAPISID3PHASH ${time}_${hash}`;
     const cookieSeen = (request.headers.cookie ?? '').includes(`__Secure-3PAPISID=${antigravityCookie}`);
-    antigravityRequests.push({ method, validSignature, cookieSeen });
+    const xOrigin = request.headers['x-origin'];
+    antigravityRequests.push({ method, origin, xOrigin, validRequest, validSignature, cookieSeen });
     const rateLimited = !isProfile && antigravityRateLimited;
-    const payload = !validSignature || !cookieSeen ? [16, 'unauthenticated']
-      : rateLimited ? [8, 'synthetic-private-response'] : isProfile ? rawAntigravityProfile()
-        : rawAntigravityUsage({ geminiFiveHour: 0, geminiWeekly: 0.65, claudeFiveHour: 1, claudeReset: null });
-    response.writeHead(!validSignature || !cookieSeen ? 401 : rateLimited ? 503 : 200, {
+    let status = 200;
+    let payload = isProfile ? rawAntigravityProfile()
+      : rawAntigravityUsage({ geminiFiveHour: antigravityFiveHour, geminiWeekly: 0.65, claudeFiveHour: 1, claudeReset: null });
+    if (xOrigin !== undefined || !validRequest) {
+      status = 400;
+      payload = [3, xOrigin !== undefined ? "Bad request: Origin doesn't match Host for XD3." : 'unexpected RPC request'];
+    } else if (!validSignature || !cookieSeen) {
+      status = 401;
+      payload = [16, 'unauthenticated'];
+    } else if (rateLimited) {
+      status = 503;
+      payload = [8, 'synthetic-private-response'];
+    }
+    response.writeHead(status, {
       'Content-Type': 'application/json+protobuf',
       ...(rateLimited ? { 'Retry-After': '600' } : {}),
     });
@@ -155,8 +174,10 @@ try {
   await page.locator('#tab-antigravity').click();
   await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelector('#tab-antigravity-stat').textContent === '0%');
-  assert.deepEqual(antigravityRequests, ['GetUserProfile', 'GetUserQuotaSummary']
-    .map(method => ({ method, validSignature: true, cookieSeen: true })));
+  const antigravityRequestPair = ['GetUserProfile', 'GetUserQuotaSummary'].map(method => ({
+    method, origin: `chrome-extension://${id}`, xOrigin: undefined, validRequest: true, validSignature: true, cookieSeen: true,
+  }));
+  assert.deepEqual(antigravityRequests, antigravityRequestPair);
   assert.equal(await page.locator('#windows .quota-group').count(), 2);
   assert.deepEqual(await page.locator('#windows .quota-group-title').allTextContents(), ['Gemini Models', 'Claude and GPT models']);
   assert.match(await page.locator('#windows .quota-group').first().locator('.quota h2').first().textContent(), /^5 小时额度$/);
@@ -167,6 +188,12 @@ try {
   await page.setViewportSize({ width: 320, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 390, height: 850 });
+
+  antigravityFiveHour = 0.31;
+  await page.waitForTimeout(3100);
+  await page.locator('#refresh').click();
+  await page.waitForFunction(() => document.querySelector('#tab-antigravity-stat').textContent === '31%');
+  assert.deepEqual(antigravityRequests.slice(2), antigravityRequestPair);
 
   // A quota RPC can be rate-limited after a successful profile read, even with HTTP 503.
   antigravityRateLimited = true;
@@ -181,7 +208,7 @@ try {
   assert.ok(!JSON.stringify(limited).includes('synthetic-private-response'));
   assert.ok(!JSON.stringify(limited).includes(antigravityCookie));
   await page.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh', provider: 'antigravity' }));
-  assert.equal(antigravityRequests.length, 4, 'manual refresh respects the RPC cooldown');
+  assert.equal(antigravityRequests.length, 6, 'manual refresh respects the RPC cooldown');
   await reset('antigravity');
   await context.clearCookies();
   console.log('PASS: Antigravity browser cookie signing, grouped quotas, and rate limit after successful refresh');
