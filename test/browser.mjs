@@ -19,10 +19,32 @@ await mkdir('test-results', { recursive: true });
 let context;
 const errors = [];
 let sessionCookieSeen = false, usageCookieSeen = false, bearerSeen = false;
+const antigravityRequests = [];
+let antigravityRateLimited = false;
+const antigravityCookie = 'synthetic-google-3p-cookie';
 const authServer = createServer({
   key: await readFile('scripts/update/fixtures/proxy-test-key.pem'),
   cert: await readFile('scripts/update/fixtures/proxy-test-cert.pem'),
 }, (request, response) => {
+  if (request.headers.host?.startsWith('aicode.clients6.google.com:')) {
+    const method = request.url.split('/').at(-1);
+    const isProfile = method === 'GetUserProfile';
+    const time = request.headers.authorization?.match(/^SAPISIDHASH (\d+)_/)?.[1];
+    const hash = createHash('sha1').update(`${time} ${antigravityCookie} https://antigravity.google.com`).digest('hex');
+    const validSignature = request.headers.authorization === `SAPISIDHASH ${time}_${hash} SAPISID3PHASH ${time}_${hash}`;
+    const cookieSeen = (request.headers.cookie ?? '').includes(`__Secure-3PAPISID=${antigravityCookie}`);
+    antigravityRequests.push({ method, validSignature, cookieSeen });
+    const rateLimited = !isProfile && antigravityRateLimited;
+    const payload = !validSignature || !cookieSeen ? [16, 'unauthenticated']
+      : rateLimited ? [8, 'synthetic-private-response'] : isProfile ? rawAntigravityProfile()
+        : rawAntigravityUsage({ geminiFiveHour: 0, geminiWeekly: 0.65, claudeFiveHour: 1, claudeReset: null });
+    response.writeHead(!validSignature || !cookieSeen ? 401 : rateLimited ? 503 : 200, {
+      'Content-Type': 'application/json+protobuf',
+      ...(rateLimited ? { 'Retry-After': '600' } : {}),
+    });
+    response.end(JSON.stringify(payload));
+    return;
+  }
   const isSession = request.url === '/api/auth/session';
   if (isSession) sessionCookieSeen = (request.headers.cookie ?? '').includes('synthetic-cookie');
   else { usageCookieSeen = !!request.headers.cookie; bearerSeen = request.headers.authorization === 'Bearer private-test-token'; }
@@ -36,7 +58,7 @@ try {
     // TLS bypass applies ONLY to this isolated synthetic-cookie test profile.
     ignoreHTTPSErrors: true,
     ...(process.env.TU_CHROMIUM_EXECUTABLE ? { executablePath: process.env.TU_CHROMIUM_EXECUTABLE } : {}),
-    args: [`--disable-extensions-except=${target}`, `--load-extension=${target}`, '--no-proxy-server', '--ignore-certificate-errors', '--host-resolver-rules=MAP chatgpt.com 127.0.0.1'],
+    args: [`--disable-extensions-except=${target}`, `--load-extension=${target}`, '--no-proxy-server', '--ignore-certificate-errors', '--host-resolver-rules=MAP chatgpt.com 127.0.0.1, MAP aicode.clients6.google.com 127.0.0.1'],
     viewport: { width: 390, height: 850 },
   });
   const manager = await context.newPage();
@@ -107,7 +129,13 @@ try {
   await context.addCookies([{ name: '__Secure-next-auth.session-token', value: 'synthetic-cookie', domain: 'chatgpt.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }]);
   await worker.evaluate(port => {
     const realFetch = globalThis.fetch.bind(globalThis);
-    globalThis.fetch = (url, options) => realFetch(String(url).replace('https://chatgpt.com', `https://chatgpt.com:${port}`), options);
+    globalThis.fetch = (url, options) => {
+      const destination = new URL(url);
+      if (['chatgpt.com', 'aicode.clients6.google.com'].includes(destination.hostname)) {
+        destination.port = port;
+      }
+      return realFetch(destination, options);
+    };
   }, authServer.address().port);
   await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelector('.percent')?.textContent.includes('90%'));
@@ -123,10 +151,12 @@ try {
   assert.equal((await context.pages()).filter(p => p.url().startsWith('https://chatgpt.com')).length, 0);
 
   // Verify Antigravity grouped cards, zero quota, missing reset time, narrow popup
-  await scenario('success', rawUsage(), rawResetCards(), rawAntigravityUsage({ geminiFiveHour: 0, geminiWeekly: 0.65, claudeFiveHour: 1, claudeReset: null }));
+  await context.addCookies([{ name: '__Secure-3PAPISID', value: antigravityCookie, domain: '.google.com', path: '/', secure: true, sameSite: 'None' }]);
   await page.locator('#tab-antigravity').click();
   await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelector('#tab-antigravity-stat').textContent === '0%');
+  assert.deepEqual(antigravityRequests, ['GetUserProfile', 'GetUserQuotaSummary']
+    .map(method => ({ method, validSignature: true, cookieSeen: true })));
   assert.equal(await page.locator('#windows .quota-group').count(), 2);
   assert.deepEqual(await page.locator('#windows .quota-group-title').allTextContents(), ['Gemini Models', 'Claude and GPT models']);
   assert.match(await page.locator('#windows .quota-group').first().locator('.quota h2').first().textContent(), /^5 小时额度$/);
@@ -137,8 +167,24 @@ try {
   await page.setViewportSize({ width: 320, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 390, height: 850 });
+
+  // A quota RPC can be rate-limited after a successful profile read, even with HTTP 503.
+  antigravityRateLimited = true;
+  await page.waitForTimeout(3100);
+  await page.locator('#refresh').click();
+  await page.waitForFunction(() => document.querySelector('#notice-title').textContent === '请求暂时受限');
+  assert.equal(await page.locator('#windows .quota-group').count(), 2);
+  assert.equal(await page.locator('#refresh').isDisabled(), true);
+  const limited = await worker.evaluate(async () => (await chrome.storage.local.get('providers')).providers.antigravity);
+  assert.equal(limited.retryAt - limited.lastAttempt >= 599000, true);
+  assert.deepEqual(limited.rpcError, { method: 'GetUserQuotaSummary', httpStatus: 503, rpcCode: 8 });
+  assert.ok(!JSON.stringify(limited).includes('synthetic-private-response'));
+  assert.ok(!JSON.stringify(limited).includes(antigravityCookie));
+  await page.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh', provider: 'antigravity' }));
+  assert.equal(antigravityRequests.length, 4, 'manual refresh respects the RPC cooldown');
   await reset('antigravity');
-  console.log('PASS: Antigravity web quotas, grouped cards, zero, missing reset time, narrow popup');
+  await context.clearCookies();
+  console.log('PASS: Antigravity browser cookie signing, grouped quotas, and rate limit after successful refresh');
 
   // Now connect Antigravity alongside ChatGPT and verify dual-provider toolbar badge & UI!
   await scenario('success', rawUsage(), rawResetCards(), rawAntigravityUsage({ geminiFiveHour: 0.64, geminiWeekly: 0.88 }));

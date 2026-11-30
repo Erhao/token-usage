@@ -82,7 +82,7 @@ export function createController({
       storageError = true;
       for (const id of PROVIDERS) {
         if (settings.providers[id].connected) {
-          providers[id] = { ...providers[id], error: 'storage', status: 'error' };
+          providers[id] = { ...providers[id], error: 'storage', rpcError: null, status: 'error' };
         }
       }
     }
@@ -150,6 +150,7 @@ export function createController({
             status: 'ready',
             usage,
             error: null,
+            rpcError: null,
             failures: 0,
             retryAt: 0,
           };

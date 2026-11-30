@@ -24,7 +24,8 @@ export async function buildFirstPartyAuthHeader({
 } = {}) {
   const parts = [];
   const entries = [
-    ['SAPISIDHASH', sapisid],
+    // The web client's legacy signature falls back to the 3P cookie.
+    ['SAPISIDHASH', sapisid || sapisid3p],
     ['SAPISID1PHASH', sapisid1p],
     ['SAPISID3PHASH', sapisid3p],
   ];
@@ -176,24 +177,39 @@ export function normalizeAntigravityUsage(payload, now = Date.now()) {
   };
 }
 
-function classifyRpcError(response, text, now) {
-  if (response.status === 401) return new UsageError('auth');
-  if (response.status === 429) return new UsageError('rate_limit', retryTime(response.headers.get('retry-after'), now));
-  if (response.status === 404 || response.status === 410) return new UsageError('endpoint');
-  if (response.status >= 500) return new UsageError('server');
+const RPC_STATUS_NAMES = [
+  'OK', 'CANCELLED', 'UNKNOWN', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND',
+  'ALREADY_EXISTS', 'PERMISSION_DENIED', 'RESOURCE_EXHAUSTED', 'FAILED_PRECONDITION',
+  'ABORTED', 'OUT_OF_RANGE', 'UNIMPLEMENTED', 'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS',
+  'UNAUTHENTICATED',
+];
 
-  try {
-    const parsed = JSON.parse(text);
-    const code = Array.isArray(parsed) ? parsed[0] : parsed?.error?.code ?? parsed?.code;
-    if (code === 16) return new UsageError('auth');
-    if (code === 7) return new UsageError('forbidden');
-    if (code === 8) return new UsageError('rate_limit', retryTime(response.headers.get('retry-after'), now));
-    if (code === 5 || code === 12) return new UsageError('endpoint');
-    if (code === 14 || code === 4) return new UsageError('server');
-  } catch {}
+function rpcStatusCode(value) {
+  const code = typeof value === 'string' && /^\d{1,2}$/.test(value) ? Number(value) : value;
+  return Number.isInteger(code) && code >= 0 && code < RPC_STATUS_NAMES.length ? code : null;
+}
 
-  if (response.status === 403) return new UsageError('forbidden');
-  return new UsageError('server');
+function readRpcStatus(response, payload) {
+  const header = rpcStatusCode(response.headers.get('grpc-status'));
+  if (header > 0) return header;
+  if (Array.isArray(payload)) return rpcStatusCode(payload[0]) ?? header;
+
+  const status = payload?.error ?? payload;
+  const named = RPC_STATUS_NAMES.indexOf(status?.status);
+  return named >= 0 ? named : rpcStatusCode(status?.code) ?? header;
+}
+
+function classifyRpcError(status, rpcCode) {
+  if (status === 429) return 'rate_limit';
+  if (status === 401 || rpcCode === 16) return 'auth';
+  if (rpcCode === 8) return 'rate_limit';
+  if (rpcCode === 7) return 'forbidden';
+  if (rpcCode === 4) return 'timeout';
+  if ([3, 5, 6, 9, 11, 12].includes(rpcCode)) return 'endpoint';
+  if (rpcCode > 0) return 'server';
+  if (status === 403) return 'forbidden';
+  if (status === 408) return 'timeout';
+  return status >= 500 ? 'server' : 'endpoint';
 }
 
 async function rpcCall(url, authHeader, { fetchImpl, timeoutMs, now }) {
@@ -218,12 +234,26 @@ async function rpcCall(url, authHeader, { fetchImpl, timeoutMs, now }) {
       body: '[]',
     });
     const text = await response.text();
-    if (!response.ok) throw classifyRpcError(response, text, now());
+    let payload;
     try {
-      return JSON.parse(text);
-    } catch {
-      throw new UsageError('schema');
-    }
+      // Some Google responses prefix JSON to prevent script inclusion.
+      payload = JSON.parse(text.replace(/^\)\]\}'\r?\n/, ''));
+    } catch {}
+    const rpcCode = readRpcStatus(response, payload);
+    if (response.ok && !(rpcCode > 0) && payload !== undefined) return payload;
+
+    const code = !response.ok || rpcCode > 0
+      ? classifyRpcError(response.status, rpcCode)
+      : response.headers.get('content-type')?.toLowerCase().startsWith('text/html') ? 'challenge' : 'schema';
+    const retryAt = ['rate_limit', 'server', 'timeout'].includes(code)
+      ? retryTime(response.headers.get('retry-after'), now()) : 0;
+    const error = new UsageError(code, retryAt);
+    error.rpcError = {
+      method: url === PROFILE_URL ? 'GetUserProfile' : 'GetUserQuotaSummary',
+      httpStatus: response.status,
+      rpcCode,
+    };
+    throw error;
   } catch (error) {
     if (error instanceof UsageError) throw error;
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new UsageError('timeout');

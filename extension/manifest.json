@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Token Usage",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",
   "description": "在工具栏实时查看 ChatGPT 与 Antigravity 套餐剩余额度和重置时间。",

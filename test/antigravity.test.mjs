@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   ANTIGRAVITY_API_KEY,
   ANTIGRAVITY_ORIGIN,
@@ -72,6 +73,12 @@ test('buildFirstPartyAuthHeader computes SAPISIDHASH schemes and returns null wh
     nowSeconds: 1700000000,
   });
   assert.match(header, /^SAPISIDHASH 1700000000_[a-f0-9]{40} SAPISID1PHASH 1700000000_[a-f0-9]{40} SAPISID3PHASH 1700000000_[a-f0-9]{40}$/);
+
+  const hash = createHash('sha1').update(`1700000000 sid-3p ${ANTIGRAVITY_ORIGIN}`).digest('hex');
+  assert.equal(
+    await buildFirstPartyAuthHeader({ sapisid3p: 'sid-3p', nowSeconds: 1700000000 }),
+    `SAPISIDHASH 1700000000_${hash} SAPISID3PHASH 1700000000_${hash}`,
+  );
 });
 
 test('parseAntigravityProfile extracts email and plan from JSPB array or object', () => {
@@ -121,21 +128,37 @@ test('readAntigravityUsage classifies missing cookies and RPC errors accurately'
     readAntigravityUsage({ getCookie: async () => null, fetchImpl: async () => { throw new Error('should not fetch'); } }),
     { code: 'auth' },
   );
-  for (const [status, body, expected] of [
-    [401, '[16,"unauth"]', 'auth'],
-    [403, '[16,"unauth"]', 'auth'],
-    [403, '[7,"denied"]', 'forbidden'],
-    [429, '[8,"exhausted"]', 'rate_limit'],
-    [503, '[14,"down"]', 'server'],
-    [404, '', 'endpoint'],
-  ]) {
-    await assert.rejects(
-      readAntigravityUsage({
-        getCookie: async name => name === 'SAPISID' ? 'sid' : null,
-        fetchImpl: async () => new Response(body, { status }),
-      }),
-      { code: expected },
-    );
+  const cases = [
+    [401, '[16,"unauth"]', 'auth', 16],
+    [403, '[16,"unauth"]', 'auth', 16],
+    [403, '[7,"denied"]', 'forbidden', 7],
+    [400, '[3,"invalid"]', 'endpoint', 3],
+    [400, 'Bad Request', 'endpoint', null],
+    [429, '', 'rate_limit', null],
+    [503, `)]}'\n[8,"sensitive-message"]`, 'rate_limit', 8],
+    [500, '{"error":{"code":401,"status":"UNAUTHENTICATED"}}', 'auth', 16],
+    [500, '{"code":4}', 'timeout', 4],
+    [503, '[14,"down"]', 'server', 14],
+    [502, '<html>Down</html>', 'server', null, { 'Content-Type': 'text/html' }],
+    [404, '', 'endpoint', null],
+    [200, '[8,"exhausted"]', 'rate_limit', 8],
+    [200, '', 'rate_limit', 8, { 'grpc-status': '8' }],
+    [200, '<html>Sign in</html>', 'challenge', null, { 'Content-Type': 'text/html' }],
+    [200, 'not JSON', 'schema', null, { 'grpc-status': 'invalid' }],
+  ];
+  for (const [status, body, code, rpcCode, headers] of cases) {
+    const response = new Response(body, { status, headers: { 'Retry-After': '600', ...headers } });
+    await assert.rejects(readAntigravityUsage({
+      now: () => 1000,
+      getCookie: async () => 'sid',
+      fetchImpl: async () => response,
+    }), error => {
+      assert.equal(error.code, code);
+      assert.equal(error.retryAt, ['rate_limit', 'server', 'timeout'].includes(code) ? 601000 : 0);
+      assert.deepEqual(error.rpcError, { method: 'GetUserProfile', httpStatus: status, rpcCode });
+      assert.ok(!JSON.stringify(error).includes('sensitive-message'));
+      return true;
+    });
   }
 });
 
