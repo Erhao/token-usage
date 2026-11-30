@@ -1,10 +1,11 @@
-export const PROVIDERS = Object.freeze(['chatgpt', 'gemini', 'antigravity']);
+export const PROVIDERS = Object.freeze(['chatgpt', 'antigravity']);
 
 export const PROVIDER_META = Object.freeze({
   chatgpt: Object.freeze({
     id: 'chatgpt',
     name: 'ChatGPT',
     origin: 'https://chatgpt.com/*',
+    origins: Object.freeze(['https://chatgpt.com/*']),
     host: 'chatgpt.com',
     usageUrl: 'https://chatgpt.com/settings/usage?tab=overview',
     barColor: '#10a37f',
@@ -12,21 +13,15 @@ export const PROVIDER_META = Object.freeze({
     scopeNote: '额度在 Codex、Work 等功能间共享，不等于普通聊天的 token 总量。',
   }),
   antigravity: Object.freeze({
-    id: 'antigravity', name: 'Antigravity',
-    origin: 'https://antigravity.google/*', host: 'antigravity.google',
-    usageUrl: 'https://antigravity.google/docs/cli/commands/usage',
-    barColor: '#d49b35', badgeColor: '#96701f',
-    scopeNote: 'Antigravity 独立额度；同组模型共享 5 小时与每周限额，不等于 Gemini 网页用量。',
-  }),
-  gemini: Object.freeze({
-    id: 'gemini',
-    name: 'Gemini',
-    origin: 'https://gemini.google.com/*',
-    host: 'gemini.google.com',
-    usageUrl: 'https://gemini.google.com/usage',
-    barColor: '#4e86f7',
-    badgeColor: '#2f63c8',
-    scopeNote: '仅为 Gemini 网页版额度，不包含 Antigravity。',
+    id: 'antigravity',
+    name: 'Antigravity',
+    origin: 'https://antigravity.google.com/*',
+    origins: Object.freeze(['https://antigravity.google.com/*', 'https://aicode.clients6.google.com/*']),
+    host: 'antigravity.google.com',
+    usageUrl: 'https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=General',
+    barColor: '#d49b35',
+    badgeColor: '#96701f',
+    scopeNote: 'Antigravity 套餐额度；同组模型共享 5 小时与每周限额。',
   }),
 });
 
@@ -47,7 +42,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   theme: 'system',
   providers: Object.freeze({
     chatgpt: Object.freeze({ connected: false }),
-    gemini: Object.freeze({ connected: false }),
     antigravity: Object.freeze({ connected: false }),
   }),
 });
@@ -63,11 +57,10 @@ export function settingsOf(value = {}) {
     autoRefresh: value?.autoRefresh !== false,
     interval: [60, 120, 300, 600].includes(value?.interval) ? value.interval : 60,
     showBadge: value?.showBadge !== false,
-    badgeSource: ['lowest', 'chatgpt', 'gemini', 'antigravity'].includes(value?.badgeSource) ? value.badgeSource : 'lowest',
+    badgeSource: ['lowest', 'chatgpt', 'antigravity'].includes(value?.badgeSource) ? value.badgeSource : 'lowest',
     theme: ['system', 'light', 'dark'].includes(value?.theme) ? value.theme : 'system',
     providers: {
       chatgpt: { connected: rawProviders.chatgpt ? rawProviders.chatgpt.connected === true : legacyConnected },
-      gemini: { connected: rawProviders.gemini?.connected === true },
       antigravity: { connected: rawProviders.antigravity?.connected === true },
     },
   };
@@ -201,7 +194,7 @@ export function failureState(previous, error, now = Date.now()) {
     : Math.min(3600000, 60000 * 2 ** (failures - 1));
   return {
     ...previous,
-    usage: ['auth', 'permission', 'desktop', 'desktop_multiple', 'desktop_endpoint'].includes(code) ? null : previous.usage,
+    usage: ['auth', 'permission'].includes(code) ? null : previous.usage,
     status: 'error',
     error: code,
     failures,
@@ -211,13 +204,6 @@ export function failureState(previous, error, now = Date.now()) {
 }
 
 export function errorCopyFor(providerId, code) {
-  if (providerId === 'antigravity') {
-    if (code === 'desktop') return ['请打开 Antigravity 桌面应用', '连接器未发现可用的 macOS 桌面后台。请打开 Antigravity 并完成登录后重试。'];
-    if (code === 'desktop_multiple') return ['发现多个桌面后台', '请仅保留需要监控的 Antigravity 桌面实例，然后重试。连接器不会猜测账号。'];
-    if (code === 'desktop_endpoint') return ['桌面额度接口尚不可用', '已发现桌面应用，但无法验证账号及额度。请等待应用启动完成后重试；仍失败请运行连接器 --diagnose，不要发送令牌或原始进程参数。'];
-    if (code === 'native') return ['需要本地连接器', '请按下方安装说明安装 Antigravity 连接器，然后重新连接。'];
-    if (code === 'auth') return ['本机登录已失效', '请在 Antigravity / T3 Code 中重新认证或刷新登录后重试；连接器不会自动发起登录。'];
-  }
   const meta = PROVIDER_META[providerId] ?? PROVIDER_META.chatgpt;
   const map = {
     auth: [`请登录 ${meta.name}`, `无法读取登录状态：可能尚未登录、会话过期，或浏览器拦截了登录 Cookie。打开官网确认登录后，再回来点“重新连接”。`],

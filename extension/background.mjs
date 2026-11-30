@@ -1,6 +1,5 @@
 import { readAntigravityUsage } from './antigravity-api.mjs';
 import { readUsage } from './api.mjs';
-import { readGeminiUsage } from './gemini-api.mjs';
 import { createController } from './controller.mjs';
 import { PROVIDERS, PROVIDER_META, isProviderId, toolbarPresentation } from './model.mjs';
 import { renderActionIcon } from './icon.mjs';
@@ -32,13 +31,11 @@ const controller = createController({
   storage: chrome.storage.local,
   fetchers: {
     chatgpt: readUsage,
-    gemini: readGeminiUsage,
     antigravity: readAntigravityUsage,
   },
   hasPermissions: {
-    antigravity: () => chrome.permissions.contains({ permissions: ['nativeMessaging'] }),
-    chatgpt: () => chrome.permissions.contains({ origins: [PROVIDER_META.chatgpt.origin] }),
-    gemini: () => chrome.permissions.contains({ origins: [PROVIDER_META.gemini.origin] }),
+    chatgpt: () => chrome.permissions.contains({ origins: [...PROVIDER_META.chatgpt.origins] }),
+    antigravity: () => chrome.permissions.contains({ permissions: ['cookies'], origins: [...PROVIDER_META.antigravity.origins] }),
   },
   onChange: applyToolbar,
 });
@@ -114,8 +111,10 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.permissions.onRemoved.addListener(() => {
   void Promise.all(PROVIDERS.map(id =>
-    chrome.permissions.contains({ origins: [PROVIDER_META[id].origin] })
-      .then(allowed => allowed ? undefined : controller.permissionRevoked(id)),
+    chrome.permissions.contains({
+      origins: [...PROVIDER_META[id].origins],
+      ...(id === 'antigravity' ? { permissions: ['cookies'] } : {}),
+    }).then(allowed => allowed ? undefined : controller.permissionRevoked(id)),
   )).catch(() => {});
 });
 

@@ -2,19 +2,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createController } from '../extension/controller.mjs';
 import { normalizeUsage, UsageError } from '../extension/api.mjs';
-import { normalizeGeminiUsage } from '../extension/gemini-api.mjs';
+import { normalizeAntigravityUsage } from '../extension/antigravity-api.mjs';
 import { DEFAULT_SETTINGS, toolbarPresentation, isStale, formatPercent } from '../extension/model.mjs';
-import { rawUsage, rawGeminiUsage, deferred } from './fixtures.mjs';
+import { rawUsage, rawAntigravityUsage, deferred } from './fixtures.mjs';
 
 const stamp = 1794463200000;
 const chatgptUsage = id => ({ ...normalizeUsage(rawUsage(), stamp), identity: id, label: `${id}•••@example.test` });
-const geminiUsage = (id, opts) => ({ ...normalizeGeminiUsage(rawGeminiUsage(opts), stamp), identity: id, label: `${id}•••@gmail.com` });
+const antigravityUsage = (id, opts) => ({ ...normalizeAntigravityUsage(rawAntigravityUsage(opts), stamp), identity: id, label: `${id}•••@gmail.com` });
 
 function fixture(options = {}) {
   let saved = {
     settings: {
       ...DEFAULT_SETTINGS,
-      providers: { chatgpt: { connected: true }, gemini: { connected: false } },
+      providers: { chatgpt: { connected: true }, antigravity: { connected: false } },
     },
     ...options.saved,
   };
@@ -27,11 +27,11 @@ function fixture(options = {}) {
     storage,
     fetchers: {
       chatgpt: options.fetchChatGPT ?? (async () => chatgptUsage('a')),
-      gemini: options.fetchGemini ?? (async () => geminiUsage('g')),
+      antigravity: options.fetchAntigravity ?? (async () => antigravityUsage('g')),
     },
     hasPermissions: {
       chatgpt: options.hasChatGPTPermission ?? (async () => true),
-      gemini: options.hasGeminiPermission ?? (async () => true),
+      antigravity: options.hasAntigravityPermission ?? (async () => true),
     },
     now: () => clock,
     ...options,
@@ -49,7 +49,7 @@ test('migrates legacy v0.2.0 single-provider storage seamlessly to chatgpt provi
   await controller.ready;
   const snap = controller.snapshot();
   assert.equal(snap.settings.providers.chatgpt.connected, true);
-  assert.equal(snap.settings.providers.gemini.connected, false);
+  assert.equal(snap.settings.providers.antigravity.connected, false);
   assert.equal(snap.settings.interval, 120);
   assert.equal(snap.settings.theme, 'dark');
   assert.equal(snap.providers.chatgpt.usage.identity, 'legacy');
@@ -82,7 +82,7 @@ test('reconnect while discarded fetch is still running starts a fresh job', asyn
 
 test('account switch clears old data before new account request fails', async () => {
   const { controller, stored } = fixture({
-    saved: { providers: { chatgpt: { usage: chatgptUsage('a') }, gemini: null } },
+    saved: { providers: { chatgpt: { usage: chatgptUsage('a') }, antigravity: null } },
     fetchChatGPT: async ({ onIdentity }) => { await onIdentity({ identity: 'b' }); throw new UsageError('server'); },
   });
   await controller.refresh('chatgpt');
@@ -92,7 +92,7 @@ test('account switch clears old data before new account request fails', async ()
 test('401 clears cached quota, network failure keeps explicitly stale quota', async () => {
   for (const code of ['auth', 'network']) {
     const { controller } = fixture({
-      saved: { providers: { chatgpt: { usage: chatgptUsage('a') }, gemini: null } },
+      saved: { providers: { chatgpt: { usage: chatgptUsage('a') }, antigravity: null } },
       fetchChatGPT: async () => { throw new UsageError(code); },
     });
     await controller.refresh('chatgpt');
@@ -121,20 +121,20 @@ test('paused background still permits manual refresh; settings never overwrite c
   assert.equal(controller.snapshot().settings.interval, 60);
 });
 
-test('providers operate independently: Gemini error does not block or erase ChatGPT', async () => {
+test('providers operate independently: Antigravity error does not block or erase ChatGPT', async () => {
   const { controller } = fixture({
     saved: {
-      settings: { ...DEFAULT_SETTINGS, providers: { chatgpt: { connected: true }, gemini: { connected: true } } },
+      settings: { ...DEFAULT_SETTINGS, providers: { chatgpt: { connected: true }, antigravity: { connected: true } } },
     },
     fetchChatGPT: async () => chatgptUsage('c1'),
-    fetchGemini: async () => { throw new UsageError('auth'); },
+    fetchAntigravity: async () => { throw new UsageError('auth'); },
   });
   await controller.refreshAll({ manual: true });
   const snap = controller.snapshot();
   assert.equal(snap.providers.chatgpt.status, 'ready');
   assert.equal(snap.providers.chatgpt.usage.windows[0].remainingPercent, 90);
-  assert.equal(snap.providers.gemini.status, 'error');
-  assert.equal(snap.providers.gemini.error, 'auth');
+  assert.equal(snap.providers.antigravity.status, 'error');
+  assert.equal(snap.providers.antigravity.error, 'auth');
   const pres = toolbarPresentation(snap.providers, snap.settings, stamp);
   assert.equal(pres.mode, 'bars-badge');
   assert.equal(pres.active.length, 2);
@@ -148,18 +148,18 @@ test('toolbarPresentation implements Option A (bars + lowest badge) and Option B
     ...DEFAULT_SETTINGS,
     showBadge: true,
     badgeSource: 'lowest',
-    providers: { chatgpt: { connected: true }, gemini: { connected: true } },
+    providers: { chatgpt: { connected: true }, antigravity: { connected: true } },
   };
   const providers = {
     chatgpt: { status: 'ready', usage: chatgptUsage('a'), error: null },
-    gemini: { status: 'ready', usage: geminiUsage('g', { fiveHourUsed: 0.36, weeklyUsed: 0.1 }), error: null },
+    antigravity: { status: 'ready', usage: antigravityUsage('g', { geminiFiveHour: 0.64, claudeFiveHour: 0.72 }), error: null },
   };
   const optA = toolbarPresentation(providers, settings, stamp);
   assert.equal(optA.mode, 'bars-badge');
   assert.equal(optA.badge.text, '64%');
-  assert.equal(optA.badge.color, '#2f63c8');
+  assert.equal(optA.badge.color, '#96701f');
   assert.match(optA.badge.title, /ChatGPT.*90%/);
-  assert.match(optA.badge.title, /Gemini.*64%/);
+  assert.match(optA.badge.title, /Antigravity.*64%/);
 
   // Override badgeSource to chatgpt
   const onlyGpt = toolbarPresentation(providers, { ...settings, badgeSource: 'chatgpt' }, stamp);
@@ -169,7 +169,7 @@ test('toolbarPresentation implements Option A (bars + lowest badge) and Option B
   // Low quota turns badge red
   const lowProviders = {
     ...providers,
-    gemini: { status: 'ready', usage: geminiUsage('g', { fiveHourUsed: 0.92, weeklyUsed: 0.1 }), error: null },
+    antigravity: { status: 'ready', usage: antigravityUsage('g', { claudeFiveHour: 0.08 }), error: null },
   };
   const lowPres = toolbarPresentation(lowProviders, settings, stamp);
   assert.equal(lowPres.badge.text, '8%');
@@ -180,23 +180,23 @@ test('toolbarPresentation implements Option A (bars + lowest badge) and Option B
   assert.equal(optB.mode, 'columns');
   assert.equal(optB.badge.text, '');
   assert.match(optB.badge.title, /ChatGPT.*90%/);
-  assert.match(optB.badge.title, /Gemini.*64%/);
+  assert.match(optB.badge.title, /Antigravity.*64%/);
 });
 
 test('revoked host permission clears cached data for only the affected provider', async () => {
   const { controller } = fixture({
     saved: {
-      settings: { ...DEFAULT_SETTINGS, providers: { chatgpt: { connected: true }, gemini: { connected: true } } },
+      settings: { ...DEFAULT_SETTINGS, providers: { chatgpt: { connected: true }, antigravity: { connected: true } } },
       providers: {
         chatgpt: { usage: chatgptUsage('a'), error: 'rate_limit', retryAt: stamp + 500000 },
-        gemini: { usage: geminiUsage('g'), status: 'ready' },
+        antigravity: { usage: antigravityUsage('g'), status: 'ready' },
       },
     },
   });
   await controller.permissionRevoked('chatgpt');
   assert.equal(controller.snapshot().providers.chatgpt.usage, null);
   assert.equal(controller.snapshot().providers.chatgpt.error, 'permission');
-  assert.equal(controller.snapshot().providers.gemini.usage.identity, 'g');
+  assert.equal(controller.snapshot().providers.antigravity.usage.identity, 'g');
 });
 
 test('storage failure is surfaced instead of claiming successful persistence', async () => {

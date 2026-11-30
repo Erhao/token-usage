@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:https';
 import { createZip } from '../scripts/release/updater-package.mjs';
 import { update, rollback } from '../scripts/update/update-extension.mjs';
-import { rawUsage, rawResetCards, rawGeminiUsage, session } from './fixtures.mjs';
+import { rawUsage, rawResetCards, rawAntigravityProfile, rawAntigravityUsage, session } from './fixtures.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'tu-browser-'));
 const target = join(root, 'fixed-extension');
@@ -52,54 +52,33 @@ try {
   await page.screenshot({ path: 'test-results/onboarding.png', fullPage: true });
   console.log('PASS: real Manifest V3 worker and onboarding load with minimum permissions');
 
-  // Real popup + service worker; only the native transport is controlled here.
-  await worker.evaluate(() => {
-    chrome.runtime.sendNativeMessage = async () => ({identity: 'a'.repeat(64),label: 'lo•••@example.test',summary:{groups:[
-      {displayName:'Gemini Models',buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:0,resetTime:new Date(Date.now()+3600000).toISOString()},{bucketId:'gemini-weekly',window:'weekly',remainingFraction:.65}]},
-      {displayName:'Claude and GPT models',buckets:[{bucketId:'3p-5h',window:'5h',remainingFraction:1}]}
-    ]}});
-  });
-  await page.locator('#tab-antigravity').click();
-  assert.match(await page.locator('#native-install-command').textContent(),new RegExp(id));
-  await page.locator('#connect').click();
-  await page.waitForFunction(() => document.querySelector('#tab-antigravity-stat').textContent === '0%');
-  assert.equal(await page.locator('#windows .quota-group').count(), 2);
-  assert.deepEqual(await page.locator('#windows .quota-group-title').allTextContents(), ['Gemini Models', 'Claude and GPT models']);
-  assert.match(await page.locator('#windows .quota-group').first().locator('.quota h2').first().textContent(), /^5 小时额度$/);
-  assert.match(await page.locator('#windows').textContent(),/重置时间未提供/);
-  await page.setViewportSize({width:390,height:844});
-  await page.screenshot({path:'test-results/antigravity-light.png',fullPage:true});
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await page.setViewportSize({width:320,height:844});
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await page.evaluate(() => chrome.runtime.sendMessage({type:'disconnect',provider:'antigravity'}));
-  await page.locator('#tab-chatgpt').click();
-  console.log('PASS: Antigravity distinct quotas, zero, missing reset time, native setup, narrow popup');
-
-  async function scenario(mode = 'success', data = rawUsage(), cards = rawResetCards(), geminiData = rawGeminiUsage()) {
-    await worker.evaluate(({ mode, data, cards, geminiData }) => {
+  async function scenario(mode = 'success', data = rawUsage(), cards = rawResetCards(), antigravityData = rawAntigravityUsage()) {
+    await worker.evaluate(({ mode, data, cards, antigravityData, antigravityProfile }) => {
       globalThis.testMode = mode;
       globalThis.testData = data;
       globalThis.testCards = cards;
-      globalThis.testGeminiData = geminiData;
+      globalThis.testAntigravityData = antigravityData;
+      globalThis.testAntigravityProfile = antigravityProfile;
       globalThis.testRequests = [];
+      chrome.cookies.get = async ({ name }) => {
+        if (globalThis.testMode === 'ag_auth') return null;
+        if (name === 'SAPISID') return { value: 'synthetic-sapisid-secret' };
+        return null;
+      };
       globalThis.fetch = async (url, options = {}) => {
         const parsed = new URL(url);
         globalThis.testRequests.push({ host: parsed.host, path: parsed.pathname, credentials: options.credentials });
         if (globalThis.testMode === 'network') throw new TypeError('Failed to fetch');
         if (globalThis.testMode === 'timeout') throw new DOMException('time', 'TimeoutError');
 
-        if (parsed.host === 'gemini.google.com') {
-          if (parsed.pathname === '/usage') {
-            return new Response('<html>{"oPEP7c":"gemini-user@gmail.com"}</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+        if (parsed.host === 'aicode.clients6.google.com') {
+          if (globalThis.testMode === 'ag_auth') {
+            return new Response('[16,"unauthenticated"]', { status: 401, headers: { 'Content-Type': 'application/json+protobuf' } });
           }
-          if (globalThis.testMode === 'gemini_auth') {
-            return new Response(JSON.stringify([{
-              data: { viewer: { rpcs: { getUsageInfo: null } } },
-              errors: [{ path: ['viewer', 'rpcs', 'getUsageInfo'], extensions: { status: { code: 7 } } }],
-            }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          if (parsed.pathname.endsWith('/GetUserProfile')) {
+            return new Response(JSON.stringify(globalThis.testAntigravityProfile), { status: 200, headers: { 'Content-Type': 'application/json+protobuf' } });
           }
-          return new Response(JSON.stringify(globalThis.testGeminiData), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          return new Response(JSON.stringify(globalThis.testAntigravityData), { status: 200, headers: { 'Content-Type': 'application/json+protobuf' } });
         }
 
         const isSession = String(url).endsWith('/session');
@@ -116,7 +95,7 @@ try {
         if (resets && globalThis.testMode === 'reset_schema') body = { changed: true };
         return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Retry-After': '600' } });
       };
-    }, { mode, data, cards, geminiData });
+    }, { mode, data, cards, antigravityData, antigravityProfile: rawAntigravityProfile() });
   }
   async function reset(provider = 'chatgpt') {
     await page.evaluate(p => chrome.runtime.sendMessage({ type: 'disconnect', provider: p }), provider);
@@ -124,7 +103,7 @@ try {
     await page.locator('#connect').waitFor({ state: 'visible' });
   }
 
-  // Exercise the browser's actual cross-origin fetch/cookie rules first.
+  // Exercise the browser's actual cross-origin fetch/cookie rules first (before scenario overrides fetch).
   await context.addCookies([{ name: '__Secure-next-auth.session-token', value: 'synthetic-cookie', domain: 'chatgpt.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }]);
   await worker.evaluate(port => {
     const realFetch = globalThis.fetch.bind(globalThis);
@@ -143,20 +122,37 @@ try {
   assert.equal(await page.locator('.reset-card.urgent').count(), 1);
   assert.equal((await context.pages()).filter(p => p.url().startsWith('https://chatgpt.com')).length, 0);
 
-  // Now connect Gemini alongside ChatGPT and verify dual-provider toolbar badge & UI!
-  await scenario('success', rawUsage(), rawResetCards(), rawGeminiUsage({ fiveHourUsed: 0.36, weeklyUsed: 0.12 }));
-  await page.locator('#tab-gemini').click();
+  // Verify Antigravity grouped cards, zero quota, missing reset time, narrow popup
+  await scenario('success', rawUsage(), rawResetCards(), rawAntigravityUsage({ geminiFiveHour: 0, geminiWeekly: 0.65, claudeFiveHour: 1, claudeReset: null }));
+  await page.locator('#tab-antigravity').click();
+  await page.locator('#connect').click();
+  await page.waitForFunction(() => document.querySelector('#tab-antigravity-stat').textContent === '0%');
+  assert.equal(await page.locator('#windows .quota-group').count(), 2);
+  assert.deepEqual(await page.locator('#windows .quota-group-title').allTextContents(), ['Gemini Models', 'Claude and GPT models']);
+  assert.match(await page.locator('#windows .quota-group').first().locator('.quota h2').first().textContent(), /^5 小时额度$/);
+  assert.match(await page.locator('#windows').textContent(), /重置时间未提供/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: 'test-results/antigravity-light.png', fullPage: true });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 320, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 390, height: 850 });
+  await reset('antigravity');
+  console.log('PASS: Antigravity web quotas, grouped cards, zero, missing reset time, narrow popup');
+
+  // Now connect Antigravity alongside ChatGPT and verify dual-provider toolbar badge & UI!
+  await scenario('success', rawUsage(), rawResetCards(), rawAntigravityUsage({ geminiFiveHour: 0.64, geminiWeekly: 0.88 }));
+  await page.locator('#tab-antigravity').click();
   await page.locator('#connect').click();
   await page.waitForFunction(() => document.querySelector('.percent')?.textContent.includes('64%'));
-  assert.match(await page.locator('#account').textContent(), /Gemini Pro · ge•••@gmail\.com/);
-  assert.equal(await page.locator('#extra-usage').textContent(), '已关闭');
+  assert.match(await page.locator('#account').textContent(), /Antigravity · AI Pro · ag•••@gmail\.com/);
+  assert.equal(await page.locator('#facts').isHidden(), true);
   assert.equal(await page.locator('#reset-cards').isHidden(), true);
   assert.equal(await page.locator('#tab-chatgpt-stat').textContent(), '90%');
-  assert.equal(await page.locator('#tab-gemini-stat').textContent(), '64%');
-  // Lowest across ChatGPT (90%) and Gemini (64%) is 64%
+  assert.equal(await page.locator('#tab-antigravity-stat').textContent(), '64%');
+  // Lowest across ChatGPT (90%) and Antigravity (64%) is 64%
   assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '64%');
-  await page.screenshot({ path: 'test-results/gemini-light.png', fullPage: true });
-  console.log('PASS: dual-provider ChatGPT + Gemini connected, lowest badge 64%, masked Google email');
+  console.log('PASS: dual-provider ChatGPT + Antigravity connected, lowest badge 64%, masked Google email');
 
   // Verify badgeSource setting + hiding badge (Option B vertical bars)
   await page.locator('#settings-button').click();
@@ -173,23 +169,24 @@ try {
   await page.locator('#back').click();
   console.log('PASS: badgeSource override and showBadge toggle (Option A <-> Option B)');
 
-  // Verify single-side Gemini auth error preserves ChatGPT data
-  await scenario('gemini_auth');
+  // Verify single-side Antigravity auth error preserves ChatGPT data
+  await scenario('ag_auth');
   await page.waitForTimeout(3100);
   await page.locator('#refresh').click();
-  await page.waitForFunction(() => document.querySelector('#notice-title').textContent === '请登录 Gemini');
+  await page.waitForFunction(() => document.querySelector('#notice-title').textContent === '请登录 Antigravity');
   assert.equal(await page.locator('#tab-chatgpt-stat').textContent(), '90%');
-  assert.equal(await page.locator('#tab-gemini-stat').textContent(), '!');
+  assert.equal(await page.locator('#tab-antigravity-stat').textContent(), '!');
   assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '!');
-  await reset('gemini');
+  await reset('antigravity');
   await page.locator('#tab-chatgpt').click();
   assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '90%');
-  console.log('PASS: single-side Gemini auth failure isolates error without clearing ChatGPT');
+  console.log('PASS: single-side Antigravity auth failure isolates error without clearing ChatGPT');
 
   const stored = await worker.evaluate(() => chrome.storage.local.get(null));
   assert.ok(!JSON.stringify(stored).includes('browser-test-secret'));
   assert.ok(!JSON.stringify(stored).includes('browser@example.test'));
-  assert.ok(!JSON.stringify(stored).includes('gemini-user@gmail.com'));
+  assert.ok(!JSON.stringify(stored).includes('ag-user@gmail.com'));
+  assert.ok(!JSON.stringify(stored).includes('synthetic-sapisid-secret'));
   assert.ok(!JSON.stringify(stored).includes('must-not-be-stored'));
   assert.ok(!JSON.stringify(stored).includes('private-test-token'));
   assert.ok(!JSON.stringify(stored).includes('fixture-card-a'));

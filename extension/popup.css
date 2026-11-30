@@ -11,7 +11,7 @@
 .tab-brand{display:inline-flex;align-items:center;gap:6px}
 .brand-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
 .brand-dot.chatgpt{background:#10a37f}
-.brand-dot.gemini{background:#4e86f7}
+.brand-dot.antigravity{background:#d49b35}
 .tab-stat{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .tab-stat.low{color:var(--negative);font-weight:600}
 .tab-stat.err{color:var(--warn);font-weight:600}
@@ -20,7 +20,7 @@
 @media(max-width:350px){main{padding:16px}.percent{font-size:26px}.quota-foot{gap:8px}.title-row button{padding-inline:10px}}
 @media(prefers-reduced-motion:no-preference){button{transition:background-color .12s,opacity .12s}}
 
-.provider-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}.provider-tab{min-width:0;padding:8px 5px;flex-direction:column;gap:4px}.tab-stat{white-space:nowrap}.tab-brand{font-size:12px}#native-install-command{display:block;overflow-wrap:anywhere;font-size:12px;margin:12px 0}main[data-provider="antigravity"]{--data:#b17f27}
+main[data-provider="antigravity"]{--data:#b17f27}
 .quota-group{margin-top:16px}
 .quota-group-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px}
 .quota-group-title{font-size:14px;font-weight:600;overflow-wrap:anywhere}

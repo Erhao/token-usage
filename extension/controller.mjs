@@ -54,13 +54,12 @@ export function createController({
 }) {
   let providers = {
     chatgpt: { ...DEFAULT_PROVIDER_STATE },
-    gemini: { ...DEFAULT_PROVIDER_STATE },
     antigravity: { ...DEFAULT_PROVIDER_STATE },
   };
   let settings = settingsOf(DEFAULT_SETTINGS);
   let storageError = false;
-  const flights = { chatgpt: null, gemini: null, antigravity: null };
-  const generations = { chatgpt: 0, gemini: 0, antigravity: 0 };
+  const flights = { chatgpt: null, antigravity: null };
+  const generations = { chatgpt: 0, antigravity: 0 };
   let queue = Promise.resolve();
 
   const serialize = fn => {
@@ -97,7 +96,7 @@ export function createController({
       const time = now();
       const rawProviders = saved?.providers && typeof saved.providers === 'object'
         ? saved.providers
-        : { chatgpt: saved?.state, gemini: null, antigravity: null };
+        : { chatgpt: saved?.state, antigravity: null };
       for (const id of PROVIDERS) {
         providers[id] = sanitizeProviderState(rawProviders[id], settings.providers[id].connected, time);
       }

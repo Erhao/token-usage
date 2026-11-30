@@ -115,15 +115,7 @@ function render() {
   safeText('onboarding-meta', `仅连接 ${meta.host}；令牌不落盘，用量留在本机。无需 API Key。`);
   safeText('account', usage ? `${planLabel(activeProvider, usage.planType)} · ${usage.label}` : `${meta.name} · 当前浏览器账号`);
   safeText('scope', meta.scopeNote);
-  $('native-setup').hidden = activeProvider !== 'antigravity';
-  safeText('native-install-command', `node scripts/native/install.mjs --extension-id ${chrome.runtime.id}`);
-  if (activeProvider === 'antigravity') {
-    safeText('onboarding-text', '连接本机 Antigravity 登录，查看各模型组的 5 小时和每周剩余额度。首次使用需安装下方连接器。');
-    safeText('connect', '连接本机账号');
-    safeText('onboarding-meta', '桌面模式需保持应用打开；插件只接收额度和遮蔽后的账号信息。');
-    if (!usage) safeText('account', 'Antigravity · 本机客户端账号');
-  }
-  safeText('open-site', activeProvider === 'antigravity' ? '官方额度查看说明 ↗' : `在 ${meta.name} 官网查看 ↗`);
+  safeText('open-site', `在 ${meta.name} 官网查看 ↗`);
 
   $('notice').hidden = true;
   if (state.error) {
@@ -221,18 +213,15 @@ function render() {
   $('no-windows').hidden = !usage || usage.windows.length > 0;
 
   if (activeProvider === 'chatgpt') {
+    $('facts').hidden = false;
     $('credits-row').hidden = false;
-    $('extra-usage-row').hidden = true;
     $('reset-cards').hidden = false;
     const balance = usage?.credits?.balance == null ? null : Number(usage.credits.balance);
     safeText('credits', usage?.credits?.unlimited ? '不限量' : balance == null ? '未提供' : balance > 0 && balance < 0.01 ? '<0.01' : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(balance));
     renderResetCards(usage, now);
   } else {
-    $('credits-row').hidden = true;
-    $('extra-usage-row').hidden = false;
+    $('facts').hidden = true;
     $('reset-cards').hidden = true;
-    const extra = usage?.extraUsageEnabled;
-    safeText('extra-usage', extra === true ? '已开启' : extra === false ? '已关闭' : '未提供');
   }
 
   safeText('freshness', usage ? `${state.error || isStale(state, settings, now) ? '上次成功' : '更新于'} ${when(usage.fetchedAt)}` : '尚未成功读取');
@@ -309,15 +298,8 @@ function renderResetCards(usage, now) {
 }
 
 function planLabel(providerId, plan) {
-  if (providerId === 'antigravity') return 'Antigravity';
-  if (providerId === 'gemini') {
-    return ({
-      TIER1: 'Gemini Pro',
-      TIER2: 'Gemini Ultra',
-      TIER_HELIUM: 'Gemini Plus',
-      FREE: 'Gemini Free',
-      TIER0: 'Gemini Free',
-    })[plan] ?? `Gemini · ${plan}`;
+  if (providerId === 'antigravity') {
+    return plan && plan !== 'quota' ? `Antigravity · ${plan}` : 'Antigravity';
   }
   return ({
     prolite: 'ChatGPT Pro 100',
